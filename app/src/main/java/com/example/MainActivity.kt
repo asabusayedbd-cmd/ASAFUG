@@ -61,7 +61,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.bluetooth.BleGattProbeHub
 import com.example.data.bluetooth.BleScannerHub
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import com.example.data.location.LocationProviderHub
+import com.example.data.security.CctvLanScanner
+import com.example.data.security.StalkerPersistenceTracker
+import com.example.data.security.TargetLockHomingEngine
 import com.example.data.sensor.SensorManagerHub
 import com.example.data.sensor.UltrasonicSonarEngine
 import com.example.data.spectrum.NearbySpectrumHub
@@ -69,6 +74,8 @@ import com.example.data.spectrum.SpatialHeatmapEngine
 import com.example.data.spectrum.TacticalSecurityScanner
 import com.example.data.spectrum.WifiAwareMeshHub
 import com.example.data.telemetry.BlackBoxRecorder
+import com.example.data.universe.SpaceWeatherHub
+import com.example.data.universe.UniversePhysicsEngine
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
 import com.example.i18n.UiStrings
@@ -103,6 +110,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var bleGattProbeHub: BleGattProbeHub
     private lateinit var blackBoxRecorder: BlackBoxRecorder
     private lateinit var tacticalScanner: TacticalSecurityScanner
+    private lateinit var cctvLanScanner: CctvLanScanner
+    private lateinit var stalkerTracker: StalkerPersistenceTracker
+    private lateinit var targetHomingEngine: TargetLockHomingEngine
+    private lateinit var spaceWeatherHub: SpaceWeatherHub
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,6 +129,10 @@ class MainActivity : ComponentActivity() {
         bleGattProbeHub = BleGattProbeHub(applicationContext)
         blackBoxRecorder = BlackBoxRecorder()
         tacticalScanner = TacticalSecurityScanner(applicationContext)
+        cctvLanScanner = CctvLanScanner(applicationContext)
+        stalkerTracker = StalkerPersistenceTracker()
+        targetHomingEngine = TargetLockHomingEngine(applicationContext)
+        spaceWeatherHub = SpaceWeatherHub()
 
         setContent {
             MyApplicationTheme {
@@ -131,7 +146,11 @@ class MainActivity : ComponentActivity() {
                     wifiAwareMeshHub = wifiAwareMeshHub,
                     bleGattProbeHub = bleGattProbeHub,
                     blackBoxRecorder = blackBoxRecorder,
-                    tacticalScanner = tacticalScanner
+                    tacticalScanner = tacticalScanner,
+                    cctvLanScanner = cctvLanScanner,
+                    stalkerTracker = stalkerTracker,
+                    targetHomingEngine = targetHomingEngine,
+                    spaceWeatherHub = spaceWeatherHub
                 )
             }
         }
@@ -145,6 +164,7 @@ class MainActivity : ComponentActivity() {
         locationHub.stop()
         wifiAwareMeshHub.stop()
         bleGattProbeHub.disconnect()
+        cctvLanScanner.stopScan()
     }
 }
 
@@ -178,7 +198,11 @@ fun OmniSenseApp(
     wifiAwareMeshHub: WifiAwareMeshHub,
     bleGattProbeHub: BleGattProbeHub,
     blackBoxRecorder: BlackBoxRecorder,
-    tacticalScanner: TacticalSecurityScanner
+    tacticalScanner: TacticalSecurityScanner,
+    cctvLanScanner: CctvLanScanner,
+    stalkerTracker: StalkerPersistenceTracker,
+    targetHomingEngine: TargetLockHomingEngine,
+    spaceWeatherHub: SpaceWeatherHub
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -196,6 +220,37 @@ fun OmniSenseApp(
     val meshState by wifiAwareMeshHub.state.collectAsStateWithLifecycle()
     val gattReading by bleGattProbeHub.reading.collectAsStateWithLifecycle()
     val blackBoxState by blackBoxRecorder.state.collectAsStateWithLifecycle()
+    val cctvScanState by cctvLanScanner.state.collectAsStateWithLifecycle()
+    val targetHomingState by targetHomingEngine.state.collectAsStateWithLifecycle()
+    val gnssSatellites by locationHub.gnssSatellites.collectAsStateWithLifecycle()
+    val spaceWeatherState by spaceWeatherHub.state.collectAsStateWithLifecycle()
+    var cosmicTickSec by remember { mutableStateOf(System.currentTimeMillis() / 1000L) }
+
+    val cosmicTelemetry = remember(
+        kinematicsData.latitude,
+        kinematicsData.longitude,
+        kinematicsData.altitudeGpsMeters,
+        kinematicsData.fusedSpeedMps,
+        kinematicsData.azimuthYawDeg,
+        kinematicsData.pitchDeg,
+        cosmicTickSec
+    ) {
+        UniversePhysicsEngine.computeCosmicTelemetry(
+            utcMillis = System.currentTimeMillis(),
+            latDeg = kinematicsData.latitude,
+            lonDeg = kinematicsData.longitude,
+            altitudeMeters = kinematicsData.altitudeGpsMeters,
+            speedMps = kinematicsData.fusedSpeedMps,
+            headingDeg = kinematicsData.azimuthYawDeg,
+            pitchDeg = kinematicsData.pitchDeg
+        )
+    }
+
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
 
     val rfConfig by bleHub.rfConfig.collectAsStateWithLifecycle()
     val bleDevices by bleHub.detectedDevices.collectAsStateWithLifecycle()
@@ -213,8 +268,34 @@ fun OmniSenseApp(
         )
     }
 
-    val tacticalThreats = remember(allNearbyDevices) {
-        tacticalScanner.scanTacticalThreats(allNearbyDevices)
+    val followAlerts = remember(allNearbyDevices, kinematicsData.hasGpsFix, kinematicsData.latitude, kinematicsData.longitude) {
+        for (dev in bleDevices) {
+            val fp = dev.bleFingerprint.ifBlank { dev.address }
+            val spec = dev.manufacturerOrSpec.lowercase()
+            if (spec.contains("airtag") || spec.contains("find my") || spec.contains("smarttag") ||
+                spec.contains("tile") || spec.contains("fmd") || dev.name.contains("tag", ignoreCase = true)
+            ) {
+                stalkerTracker.observe(
+                    fingerprintKey = fp,
+                    displayName = dev.name,
+                    address = dev.address,
+                    trackerType = dev.manufacturerOrSpec.ifBlank { "BLE Tracker" },
+                    rssi = dev.filteredRssi,
+                    hasGpsFix = kinematicsData.hasGpsFix,
+                    lat = kinematicsData.latitude,
+                    lon = kinematicsData.longitude
+                )
+            }
+        }
+        stalkerTracker.getActiveFollowAlerts()
+    }
+
+    val tacticalThreats = remember(allNearbyDevices, cctvScanState.detectedNodes, followAlerts) {
+        tacticalScanner.scanTacticalThreats(
+            currentDevices = allNearbyDevices,
+            cctvNodes = cctvScanState.detectedNodes,
+            followAlerts = followAlerts
+        )
     }
 
     LaunchedEffect(kinematicsData.azimuthYawDeg) {
@@ -240,6 +321,13 @@ fun OmniSenseApp(
         locationHub.start(scope)
         sensorHub.refreshAcousticPermission()
         wifiAwareMeshHub.start(scope)
+        hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
     }
 
     val enableBluetoothLauncher = rememberLauncherForActivityResult(
@@ -302,6 +390,13 @@ fun OmniSenseApp(
             )
 
             blackBoxRecorder.recordFrame(env = env, kin = kin, nearbyCount = nearby.size)
+            targetHomingEngine.update(
+                devices = nearby,
+                phoneX = kin.localPosXMeters,
+                phoneY = kin.localPosYMeters,
+                phoneHeadingDeg = kin.azimuthYawDeg
+            )
+            cosmicTickSec = System.currentTimeMillis() / 1000L
             delay(500)
         }
     }
@@ -314,6 +409,7 @@ fun OmniSenseApp(
             locationHub.stop()
             wifiAwareMeshHub.stop()
             bleGattProbeHub.disconnect()
+            cctvLanScanner.stopScan()
         }
     }
 
@@ -369,6 +465,9 @@ fun OmniSenseApp(
                     meshState = meshState,
                     gattReading = gattReading,
                     tacticalThreats = tacticalThreats,
+                    cctvScanState = cctvScanState,
+                    targetHomingState = targetHomingState,
+                    hasCameraPermission = hasCameraPermission,
                     strings = strings,
                     language = currentLanguage,
                     onRequestBluetoothPermission = { requestAllSensorPermissions() },
@@ -398,7 +497,33 @@ fun OmniSenseApp(
                     },
                     onStartWifiMesh = { wifiAwareMeshHub.start(scope) },
                     onProbeBleGatt = { address, name -> bleGattProbeHub.probeDevice(address, name) },
-                    onDisconnectBleGatt = { bleGattProbeHub.disconnect() }
+                    onDisconnectBleGatt = { bleGattProbeHub.disconnect() },
+                    onStartCctvScan = {
+                        val lanIps = allNearbyDevices.mapNotNull { it.ipAddress.takeIf { ip -> ip.isNotBlank() } }
+                        cctvLanScanner.startScan(scope, lanIps)
+                    },
+                    onStopCctvScan = { cctvLanScanner.stopScan() },
+                    onLockTarget = { dev -> targetHomingEngine.lockTarget(dev) },
+                    onToggleGeigerHaptic = { targetHomingEngine.toggleGeigerHaptic() },
+                    onClearTargetLock = { targetHomingEngine.clearLock() },
+                    onRequestCameraPermission = {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    onExportSecurityLog = {
+                        val report = blackBoxRecorder.exportSecurityAuditReport(
+                            threats = tacticalThreats,
+                            cctvNodes = cctvScanState.detectedNodes,
+                            lat = kinematicsData.latitude,
+                            lon = kinematicsData.longitude,
+                            hasGps = kinematicsData.hasGpsFix
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_SUBJECT, "OmniSense Security & CCTV Audit (SHA-256)")
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Export Security Report"))
+                    }
                 )
 
                 OmniSenseTab.ENVIRONMENT -> EnvironmentScreen(
@@ -424,6 +549,11 @@ fun OmniSenseApp(
 
                 OmniSenseTab.KINEMATICS -> KinematicsScreen(
                     kinematics = kinematicsData,
+                    gnssSatellites = gnssSatellites,
+                    cosmicTelemetry = cosmicTelemetry,
+                    spaceWeatherState = spaceWeatherState,
+                    baroAltitudeMeters = envData.barometricAltitudeMeters,
+                    hasCameraPermission = hasCameraPermission,
                     strings = strings,
                     language = currentLanguage,
                     hasLocationPermission = hasLocationPermission,
@@ -438,6 +568,17 @@ fun OmniSenseApp(
                         } else {
                             locationHub.refresh(scope)
                         }
+                    },
+                    onRefreshSpaceWeather = {
+                        spaceWeatherHub.refresh(
+                            scope = scope,
+                            userLat = kinematicsData.latitude,
+                            userLon = kinematicsData.longitude,
+                            hasGpsFix = kinematicsData.hasGpsFix
+                        )
+                    },
+                    onRequestCameraPermission = {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     },
                     onResetTripStats = {
                         sensorHub.resetTripSpeedStats()

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.physics.PhysicsCalculator
+import com.example.data.universe.UniversePhysicsEngine
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
 import com.example.ui.components.FuturisticCard
@@ -34,6 +35,7 @@ import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricAmber
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.PlasmaMagenta
+import com.example.ui.theme.QuantumViolet
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VoidBlack
@@ -60,6 +62,10 @@ fun PhysicsLabScreen(
 
     var orbitalAltitudeKm by remember { mutableFloatStateOf(400f) }
     var selectedBodyIndex by remember { mutableIntStateOf(0) }
+
+    var selectedCosmicBodyIndex by remember { mutableIntStateOf(1) }
+    var betaVelocity by remember { mutableFloatStateOf(0.50f) }
+    var redshiftZ by remember { mutableFloatStateOf(0.25f) }
 
     LazyColumn(
         modifier = modifier
@@ -298,6 +304,127 @@ fun PhysicsLabScreen(
                     StatChip(if (isBangla) "কক্ষীয় বেগ" else "Orbital v", String.format(Locale.US, "%.2f", vOrb / 1000.0), "km/s", CyberCyan, Modifier.weight(1f))
                     StatChip(if (isBangla) "মুক্তিবেগ" else "Escape v", String.format(Locale.US, "%.2f", vEsc / 1000.0), "km/s", ElectricAmber, Modifier.weight(1f))
                     StatChip(if (isBangla) "আবর্তনকাল" else "Period T", String.format(Locale.US, "%.1f", periodMinutes), "min", NeonEmerald, Modifier.weight(1f))
+                }
+            }
+        }
+
+        // 5. Universe-Level Astrophysics: Black Hole Event Horizon, Lorentz Relativity & Hubble Expansion
+        item {
+            val cosmicMasses = listOf(
+                Pair(if (isBangla) "পৃথিবী" else "Earth", 5.9722e24),
+                Pair(if (isBangla) "সূর্য (1 M☉)" else "Sun (1 M☉)", UniversePhysicsEngine.SOLAR_MASS_KG),
+                Pair("Sgr A*", 4.3e6 * UniversePhysicsEngine.SOLAR_MASS_KG),
+                Pair("M87*", 6.5e9 * UniversePhysicsEngine.SOLAR_MASS_KG)
+            )
+            val chosen = cosmicMasses[selectedCosmicBodyIndex]
+            val rsMeters = UniversePhysicsEngine.calculateSchwarzschildRadiusMeters(chosen.second)
+            val hawkingK = UniversePhysicsEngine.calculateHawkingTemperatureKelvin(chosen.second)
+            val lorentzGamma = UniversePhysicsEngine.calculateLorentzFactor(betaVelocity.toDouble())
+            val properTimePct = (1.0 / lorentzGamma) * 100.0
+            val hubbleMpc = UniversePhysicsEngine.calculateHubbleDistanceMpc(redshiftZ.toDouble())
+
+            val rsFormatted = when {
+                rsMeters >= 1_000_000.0 -> String.format(Locale.US, "%.2e", rsMeters / 1000.0) to "km"
+                rsMeters >= 1000.0 -> String.format(Locale.US, "%.2f", rsMeters / 1000.0) to "km"
+                else -> String.format(Locale.US, "%.3f", rsMeters * 100.0) to "cm"
+            }
+
+            FuturisticCard(
+                title = if (isBangla) "কৃষ্ণগহ্বর, আপেক্ষিকতা ও হাবল সম্প্রসারণ" else "BLACK HOLE, LORENTZ & COSMIC EXPANSION",
+                badgeText = "ASTROPHYSICS",
+                badgeColor = QuantumViolet
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cosmicMasses.forEachIndexed { idx, (label, _) ->
+                        FilterChip(
+                            selected = selectedCosmicBodyIndex == idx,
+                            onClick = { selectedCosmicBodyIndex = idx },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = QuantumViolet.copy(alpha = 0.25f),
+                                selectedLabelColor = QuantumViolet
+                            ),
+                            modifier = Modifier.weight(1f).testTag("cosmic_mass_$idx")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatChip(
+                        label = if (isBangla) "সোয়ার্জশিল্ড ব্যাসার্ধ" else "Schwarzschild r_s",
+                        value = rsFormatted.first,
+                        unit = rsFormatted.second,
+                        color = QuantumViolet,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = if (isBangla) "হকিং তাপমাত্রা T_H" else "Hawking Temp",
+                        value = String.format(Locale.US, "%.2e", hawkingK),
+                        unit = "K",
+                        color = CyberCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (isBangla) {
+                        "আপেক্ষিক বেগ β = v/c: ${String.format(Locale.US, "%.2f", betaVelocity)} c"
+                    } else {
+                        "Relativistic Velocity β = v/c: ${String.format(Locale.US, "%.2f", betaVelocity)} c"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = PlasmaMagenta
+                )
+                Slider(
+                    value = betaVelocity,
+                    onValueChange = { betaVelocity = it },
+                    valueRange = 0.0f..0.99f,
+                    colors = SliderDefaults.colors(thumbColor = PlasmaMagenta, activeTrackColor = PlasmaMagenta),
+                    modifier = Modifier.testTag("lorentz_beta_slider")
+                )
+
+                Text(
+                    text = if (isBangla) {
+                        "কসমোলজিক্যাল রেডশিফট z: ${String.format(Locale.US, "%.2f", redshiftZ)}"
+                    } else {
+                        "Cosmological Redshift z: ${String.format(Locale.US, "%.2f", redshiftZ)}"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ElectricAmber
+                )
+                Slider(
+                    value = redshiftZ,
+                    onValueChange = { redshiftZ = it },
+                    valueRange = 0.0f..3.0f,
+                    colors = SliderDefaults.colors(thumbColor = ElectricAmber, activeTrackColor = ElectricAmber),
+                    modifier = Modifier.testTag("hubble_z_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatChip(
+                        label = if (isBangla) "লরেন্টজ গামা γ" else "Lorentz γ",
+                        value = String.format(Locale.US, "%.3f", lorentzGamma),
+                        unit = "×",
+                        color = PlasmaMagenta,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = if (isBangla) "নিজস্ব সময় গতি" else "Clock Rate",
+                        value = String.format(Locale.US, "%.1f", properTimePct),
+                        unit = "%",
+                        color = NeonEmerald,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = if (isBangla) "হাবল দূরত্ব (H₀=70)" else "Hubble Dist",
+                        value = String.format(Locale.US, "%.0f", hubbleMpc),
+                        unit = "Mpc",
+                        color = ElectricAmber,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

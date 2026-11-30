@@ -99,4 +99,61 @@ class ExampleRobolectricTest {
     assertEquals(0f, cy, 0.5f)
     assertEquals(0f, cz, 0.5f)
   }
+
+  @Test
+  fun `tactical scanner produces zero fake devices when environment is empty`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val scanner = com.example.data.spectrum.TacticalSecurityScanner(context)
+    val threats = scanner.scanTacticalThreats(emptyList(), emptyList(), emptyList())
+    assertTrue("Tactical scanner must return empty list with zero simulated devices", threats.isEmpty())
+  }
+
+  @Test
+  fun `target lock homing engine solves 2d position across three anchors`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val engine = com.example.data.security.TargetLockHomingEngine(context)
+    fun devAt(dist: Float) = com.example.data.model.BleDevicePhysics(
+      address = "B4:A3:82:00:00:01",
+      name = "Hikvision Cam",
+      rawRssi = -55,
+      filteredRssi = -55f,
+      estimatedDistanceMeters = dist,
+      minDistanceMeters = dist - 0.5f,
+      maxDistanceMeters = dist + 0.5f,
+      sphericalWaveAreaM2 = 0f,
+      circularFootprintAreaM2 = 0f,
+      uncertaintyRingAreaM2 = 0f,
+      spatialVolumeM3 = 0f,
+      powerFluxDensityUwM2 = 0f,
+      electricFieldMvM = 0f,
+      fresnelZoneRadiusMeters = 0f,
+      fsplDb = 0f
+    )
+    engine.lockTarget(devAt(5f))
+    // Target is at (3, 4) -> distances: from (0,0)=5, from (6,0)=5, from (0,8)=5
+    engine.update(listOf(devAt(5f)), phoneX = 0f, phoneY = 0f, phoneHeadingDeg = 0f)
+    engine.update(listOf(devAt(5f)), phoneX = 6f, phoneY = 0f, phoneHeadingDeg = 0f)
+    engine.update(listOf(devAt(5f)), phoneX = 0f, phoneY = 8f, phoneHeadingDeg = 0f)
+    val state = engine.state.value
+    assertEquals(3, state.anchorCount)
+    assertNotNull(state.solvedTargetX)
+    assertEquals(3.0f, state.solvedTargetX!!, 0.1f)
+    assertEquals(4.0f, state.solvedTargetY!!, 0.1f)
+  }
+
+  @Test
+  fun `parse jpl near earth asteroid close approach json`() {
+    val sampleCad = """
+      {
+        "signature": {"version":"1.5"},
+        "fields": ["des","orbit_id","jd","cd","dist","dist_min","dist_max","v_rel","v_inf","t_sigma_f","h"],
+        "data": [["2025 AB1","12","2460848.5","2025-Jun-22 14:30","0.00514","0.0050","0.0052","14.2","14.1","00:05","23.4"]]
+      }
+    """.trimIndent()
+    val neo = com.example.data.universe.SpaceWeatherHub.parseJplCadJson(sampleCad)
+    assertNotNull(neo)
+    assertEquals("2025 AB1", neo!!.designation)
+    assertTrue("0.00514 AU should be ~2.0 Lunar Distances", neo.missDistanceLunarDistances in 1.8..2.2)
+    assertEquals(14.2, neo.relativeVelocityKmS, 0.01)
+  }
 }

@@ -40,7 +40,13 @@ data class BleDevicePhysics(
     val rawBearingDegrees: Float? = null,
     val isBearingCalibrated: Boolean = false,
     val lastSeenTimestampMs: Long = System.currentTimeMillis(),
-    val rssiHistory: List<Float> = emptyList()
+    val rssiHistory: List<Float> = emptyList(),
+    val vendorOuiName: String = "",
+    val bleCompanyId: Int? = null,
+    val bleFingerprint: String = "",
+    val serviceUuidsHex: List<String> = emptyList(),
+    val wifiCapabilities: String = "",
+    val openDroneIdSummary: String = ""
 ) {
     val proximityZone: ProximityZone
         get() = when {

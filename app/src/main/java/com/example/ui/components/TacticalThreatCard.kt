@@ -41,21 +41,22 @@ import java.util.Locale
 fun TacticalThreatRadarCard(
     threats: List<ClassifiedThreatItem>,
     isBangla: Boolean,
-    strings: UiStrings
+    strings: UiStrings,
+    onExportSecurityLog: () -> Unit = {}
 ) {
     val highThreatCount = threats.count { it.threatLevel == "HIGH" }
 
     FuturisticCard(
-        title = if (isBangla) "জাতীয় নিরাপত্তা ও ক্যামেরা/ড্রোন ফাইন্ডার রাডার" else "NATIONAL SECURITY CAMERA & DRONE RADAR",
-        badgeText = if (highThreatCount > 0) "$highThreatCount HIGH THREATS" else "SECURE",
-        badgeColor = if (highThreatCount > 0) LaserCrimson else NeonEmerald,
+        title = if (isBangla) "জাতীয় নিরাপত্তা ও ক্যামেরা/ড্রোন/স্টকার রাডার" else "SECURITY SURVEILLANCE, CCTV & DRONE RADAR",
+        badgeText = if (highThreatCount > 0) "$highThreatCount HIGH RISK" else if (threats.isNotEmpty()) "${threats.size} ALERTS" else "CLEAN",
+        badgeColor = if (highThreatCount > 0) LaserCrimson else if (threats.isNotEmpty()) ElectricAmber else NeonEmerald,
         borderColor = if (highThreatCount > 0) LaserCrimson else BorderSubtle
     ) {
         Text(
             text = if (isBangla) {
-                "কাছাকাছি থাকা গোপন ক্যামেরা, ড্রোন আরএফ কন্ট্রোল লিংক এবং ব্লুটুথ ট্র্যাকার রিয়েল-টাইমে স্ক্যান ও ট্র্যাক করছে।"
+                "বাস্তব হার্ডওয়্যার OUI ম্যাক, OpenDroneID (0xFFFA), ঘূর্ণায়মান স্টকার ট্যাগ, Evil-Twin Wi-Fi এবং ONVIF/RTSP সিসিটিভি সতর্কতা।"
             } else {
-                "Real-time tactical sweep identifying covert cameras, UAV/Drone RF control links, and tracking tags."
+                "Real hardware OUI vendor matches, ASTM F3411 OpenDroneID (0xFFFA), rotating-MAC stalker alerts, Evil-Twin Wi-Fi & ONVIF CCTV triggers."
             },
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
@@ -65,9 +66,13 @@ fun TacticalThreatRadarCard(
 
         if (threats.isEmpty()) {
             Text(
-                text = if (isBangla) "কোনো সন্দেহজনক সিগন্যাল পাওয়া যায়নি।" else "No tactical threats detected in spectrum.",
+                text = if (isBangla) {
+                    "কোনো নিশ্চিত ক্যামেরা, ড্রোন, স্টকার ট্যাগ বা RF অসঙ্গতি পাওয়া যায়নি (১০০% বাস্তব স্ক্যান)।"
+                } else {
+                    "No confirmed covert camera, UAV, stalker tag, or RF anomaly detected (100% live scan)."
+                },
                 style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
+                color = NeonEmerald
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -79,8 +84,10 @@ fun TacticalThreatRadarCard(
                     }
                     val catIconBadge = when (item.category) {
                         "CAMERA" -> if (isBangla) "📷 ক্যামেরা" else "📷 CAMERA"
-                        "DRONE_RF" -> if (isBangla) "🛸 ড্রোন" else "🛸 DRONE"
-                        "BLE_TRACKER" -> if (isBangla) "🏷️ ট্র্যাকার" else "🏷️ TRACKER"
+                        "DRONE_RF" -> if (isBangla) "🛸 ড্রোন/UAV" else "🛸 DRONE/UAV"
+                        "BLE_TRACKER" -> if (isBangla) "🏷️ স্টকার ট্যাগ" else "🏷️ TRACKER"
+                        "EVIL_TWIN_WIFI" -> if (isBangla) "⚠️ ভুয়া Wi-Fi" else "⚠️ EVIL-TWIN"
+                        "CELL_ANOMALY" -> if (isBangla) "🗼 সেল সতর্কতা" else "🗼 CELL ALERT"
                         else -> "📡 RF"
                     }
 
@@ -110,7 +117,8 @@ fun TacticalThreatRadarCard(
                                         Text(
                                             text = item.name,
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = TextPrimary
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Box(
                                             modifier = Modifier
@@ -122,8 +130,10 @@ fun TacticalThreatRadarCard(
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
+                                    val freqPart = if (item.frequencyMhz > 0f) String.format(Locale.US, " • %.0f MHz", item.frequencyMhz) else ""
+                                    val rssiPart = if (item.rssi < 0f) String.format(Locale.US, " • %.1f dBm", item.rssi) else ""
                                     Text(
-                                        text = "${item.address} • ${String.format(Locale.US, "%.1f MHz", item.frequencyMhz)} • ${String.format(Locale.US, "%.1f dBm", item.rssi)}",
+                                        text = "${item.address}$freqPart$rssiPart",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -139,7 +149,7 @@ fun TacticalThreatRadarCard(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = String.format(Locale.US, "%.1f m", item.distanceMeters),
+                                    text = if (item.distanceMeters > 0f) String.format(Locale.US, "%.1f m", item.distanceMeters) else "LAN",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = threatColor
                                 )
@@ -152,6 +162,22 @@ fun TacticalThreatRadarCard(
                         }
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            androidx.compose.material3.Button(
+                onClick = onExportSecurityLog,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = CyberCyan.copy(alpha = 0.18f),
+                    contentColor = CyberCyan
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isBangla) "SHA-256 সিলড সিকিউরিটি রিপোর্ট এক্সপোর্ট" else "EXPORT SEALED SECURITY AUDIT (SHA-256)",
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }

@@ -37,6 +37,16 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
+data class GnssSatellitePoint(
+    val svid: Int,
+    val constellation: String,
+    val azimuthDeg: Float,
+    val elevationDeg: Float,
+    val cn0DbHz: Float,
+    val usedInFix: Boolean,
+    val hasL5: Boolean
+)
+
 class LocationProviderHub(
     private val context: Context,
     private val sensorHub: SensorManagerHub
@@ -55,6 +65,9 @@ class LocationProviderHub(
 
     private val _hasPermission = MutableStateFlow(false)
     val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
+
+    private val _gnssSatellites = MutableStateFlow<List<GnssSatellitePoint>>(emptyList())
+    val gnssSatellites: StateFlow<List<GnssSatellitePoint>> = _gnssSatellites.asStateFlow()
 
     private var locationCallback: LocationCallback? = null
     private var nativeListener: LocationListener? = null
@@ -167,18 +180,38 @@ class LocationProviderHub(
                     var glo = 0
                     var bds = 0
                     var other = 0
+                    val skyPoints = ArrayList<GnssSatellitePoint>(count)
 
                     for (i in 0 until count) {
-                        if (status.usedInFix(i)) used++
-                        cn0Sum += status.getCn0DbHz(i)
-                        when (status.getConstellationType(i)) {
-                            GnssStatus.CONSTELLATION_GPS -> gps++
-                            GnssStatus.CONSTELLATION_GALILEO -> gal++
-                            GnssStatus.CONSTELLATION_GLONASS -> glo++
-                            GnssStatus.CONSTELLATION_BEIDOU -> bds++
-                            else -> other++
+                        val isUsed = status.usedInFix(i)
+                        if (isUsed) used++
+                        val cn0 = status.getCn0DbHz(i)
+                        cn0Sum += cn0
+                        val constLabel = when (status.getConstellationType(i)) {
+                            GnssStatus.CONSTELLATION_GPS -> { gps++; "GPS" }
+                            GnssStatus.CONSTELLATION_GALILEO -> { gal++; "GAL" }
+                            GnssStatus.CONSTELLATION_GLONASS -> { glo++; "GLO" }
+                            GnssStatus.CONSTELLATION_BEIDOU -> { bds++; "BDS" }
+                            GnssStatus.CONSTELLATION_QZSS -> { other++; "QZSS" }
+                            GnssStatus.CONSTELLATION_IRNSS -> { other++; "NAVIC" }
+                            else -> { other++; "SAT" }
                         }
+                        val hasL5 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && status.hasCarrierFrequencyHz(i)) {
+                            status.getCarrierFrequencyHz(i) in 1_160_000_000f..1_210_000_000f
+                        } else false
+                        skyPoints.add(
+                            GnssSatellitePoint(
+                                svid = status.getSvid(i),
+                                constellation = constLabel,
+                                azimuthDeg = status.getAzimuthDegrees(i),
+                                elevationDeg = status.getElevationDegrees(i),
+                                cn0DbHz = cn0,
+                                usedInFix = isUsed,
+                                hasL5 = hasL5
+                            )
+                        )
                     }
+                    _gnssSatellites.value = skyPoints
                     val avgCn0 = if (count > 0) cn0Sum / count else 0f
                     val parts = buildList {
                         if (gps > 0) add("GPS:$gps")

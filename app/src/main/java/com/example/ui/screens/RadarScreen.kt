@@ -55,19 +55,26 @@ import com.example.data.model.DeviceCategory
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
 import com.example.data.model.RfEnvironmentConfig
+import com.example.data.security.CctvScanState
+import com.example.data.security.TargetHomingState
 import com.example.data.spectrum.ClassifiedThreatItem
 import com.example.data.spectrum.HeatmapLayer
 import com.example.data.spectrum.SpatialHeatmapState
 import com.example.data.spectrum.WifiAwareMeshState
+import com.example.data.spectrum.WifiChannelAnalyzer
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
 import com.example.ui.components.BleGattProbeCard
+import com.example.ui.components.CctvScannerCard
 import com.example.ui.components.FuturisticCard
+import com.example.ui.components.OpticalGlintCard
 import com.example.ui.components.RadarScopeView
 import com.example.ui.components.SpatialHeatmapView
 import com.example.ui.components.StatChip
 import com.example.ui.components.TacticalThreatRadarCard
+import com.example.ui.components.TargetHomingCard
 import com.example.ui.components.WifiAwareMeshCard
+import com.example.ui.components.WifiChannelAnalyzerCard
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricAmber
@@ -101,6 +108,9 @@ fun RadarScreen(
     meshState: WifiAwareMeshState,
     gattReading: GattProbeReading,
     tacticalThreats: List<ClassifiedThreatItem>,
+    cctvScanState: CctvScanState,
+    targetHomingState: TargetHomingState,
+    hasCameraPermission: Boolean,
     strings: UiStrings,
     language: AppLanguage,
     onRequestBluetoothPermission: () -> Unit,
@@ -112,6 +122,13 @@ fun RadarScreen(
     onStartWifiMesh: () -> Unit,
     onProbeBleGatt: (String, String) -> Unit,
     onDisconnectBleGatt: () -> Unit,
+    onStartCctvScan: () -> Unit,
+    onStopCctvScan: () -> Unit,
+    onLockTarget: (BleDevicePhysics) -> Unit,
+    onToggleGeigerHaptic: () -> Unit,
+    onClearTargetLock: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
+    onExportSecurityLog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -136,6 +153,7 @@ fun RadarScreen(
     val wifiCount = devices.count { it.category == DeviceCategory.WIFI || it.category == DeviceCategory.WIFI_RTT }
     val lanCount = devices.count { it.category == DeviceCategory.LAN_NSD }
     val cellCount = devices.count { it.category == DeviceCategory.CELL_TOWER }
+    val wifiAudit = remember(devices) { WifiChannelAnalyzer.analyze(devices) }
 
     LazyColumn(
         modifier = modifier
@@ -411,12 +429,50 @@ fun RadarScreen(
             )
         }
 
-        // National Security Camera & Drone Finder Radar Card
+        // Target-Lock 2D Trilateration & Homing Card (when active)
+        item {
+            TargetHomingCard(
+                homingState = targetHomingState,
+                isBangla = isBangla,
+                onToggleGeiger = onToggleGeigerHaptic,
+                onClearLock = onClearTargetLock
+            )
+        }
+
+        // Security Surveillance, CCTV, OpenDroneID & Anti-Stalker Threat Card
         item {
             TacticalThreatRadarCard(
                 threats = tacticalThreats,
                 isBangla = isBangla,
-                strings = strings
+                strings = strings,
+                onExportSecurityLog = onExportSecurityLog
+            )
+        }
+
+        // Active Nearby CCTV & IP Camera ONVIF/RTSP Subnet Scanner
+        item {
+            CctvScannerCard(
+                scanState = cctvScanState,
+                isBangla = isBangla,
+                onStartScan = onStartCctvScan,
+                onStopScan = onStopCctvScan
+            )
+        }
+
+        // Optical Pinhole Lens Glint Scanner (CameraX + Torch)
+        item {
+            OpticalGlintCard(
+                hasCameraPermission = hasCameraPermission,
+                isBangla = isBangla,
+                onRequestCameraPermission = onRequestCameraPermission
+            )
+        }
+
+        // Dual-Band 2.4GHz / 5GHz Wi-Fi Channel Congestion & Clean-Band Analyzer
+        item {
+            WifiChannelAnalyzerCard(
+                audit = wifiAudit,
+                isBangla = isBangla
             )
         }
 
@@ -609,6 +665,28 @@ fun RadarScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
                         )
+
+                        if (selectedDevice.openDroneIdSummary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "ASTM F3411 Drone ID: ${selectedDevice.openDroneIdSummary}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricAmber
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { onLockTarget(selectedDevice) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.2f), contentColor = CyberCyan),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("lock_target_homing_btn")
+                        ) {
+                            Text(
+                                text = if (isBangla) "টার্গেট লক (২ডি ট্রাইলেটারেশন ও গাইগার হোমিং)" else "LOCK TARGET (2D HOMING & GEIGER)",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
 
                         if (selectedDevice.category == DeviceCategory.BLE) {
                             Spacer(modifier = Modifier.height(8.dp))

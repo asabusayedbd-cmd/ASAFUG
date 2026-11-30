@@ -223,12 +223,17 @@ class NearbySpectrumHub(private val context: Context) {
                 }
                 if (bwMhz.isNotEmpty()) specParts.add(bwMhz)
                 val caps = sr.capabilities ?: ""
-                when {
-                    caps.contains("SAE") || caps.contains("WPA3") -> specParts.add("WPA3")
-                    caps.contains("WPA2") -> specParts.add("WPA2")
-                    caps.contains("WPA") -> specParts.add("WPA")
-                    caps.contains("ESS") -> specParts.add("Open")
+                val securityLabel = when {
+                    caps.contains("SAE") || caps.contains("WPA3") -> "WPA3"
+                    caps.contains("WPA2") -> "WPA2"
+                    caps.contains("WPA") -> "WPA"
+                    caps.contains("ESS") -> "Open"
+                    else -> ""
                 }
+                if (securityLabel.isNotEmpty()) specParts.add(securityLabel)
+
+                val ouiMatch = com.example.data.security.OuiVendorDatabase.lookupMac(bssid)
+                if (ouiMatch != null) specParts.add(ouiMatch.vendorName)
 
                 deviceMap[key] = BleDevicePhysics(
                     address = bssid,
@@ -257,7 +262,9 @@ class NearbySpectrumHub(private val context: Context) {
                     rawBearingDegrees = bearing,
                     isBearingCalibrated = bearingCalibrated,
                     lastSeenTimestampMs = System.currentTimeMillis(),
-                    rssiHistory = history
+                    rssiHistory = history,
+                    vendorOuiName = ouiMatch?.vendorName.orEmpty(),
+                    wifiCapabilities = securityLabel
                 )
             }
 

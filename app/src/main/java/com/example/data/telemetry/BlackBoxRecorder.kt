@@ -148,4 +148,51 @@ $trkpts
   </trk>
 </gpx>"""
     }
+
+    fun exportSecurityAuditReport(
+        threats: List<com.example.data.spectrum.ClassifiedThreatItem>,
+        cctvNodes: List<com.example.data.security.CctvLanNode>,
+        lat: Double,
+        lon: Double,
+        hasGps: Boolean
+    ): String {
+        val sb = StringBuilder()
+        sb.append("type,id,name,category,address,threat_level,freq_mhz,rssi_dbm,dist_m,details\n")
+        for (t in threats) {
+            sb.append(
+                String.format(
+                    Locale.US,
+                    "THREAT,\"%s\",\"%s\",%s,\"%s\",%s,%.1f,%.1f,%.2f,\"%s\"\n",
+                    t.id,
+                    t.name.replace("\"", "'"),
+                    t.category,
+                    t.address,
+                    t.threatLevel,
+                    t.frequencyMhz,
+                    t.rssi,
+                    t.distanceMeters,
+                    t.details.replace("\"", "'")
+                )
+            )
+        }
+        for (c in cctvNodes) {
+            sb.append(
+                String.format(
+                    Locale.US,
+                    "CCTV_LAN,\"%s\",\"%s\",%s,\"%s\",CONFIRMED_%s,0,0,0,\"Ports:%s | %s\"\n",
+                    c.ipAddress,
+                    c.vendorName.ifBlank { "LAN Node" }.replace("\"", "'"),
+                    if (c.isConfirmedCamera) "CAMERA" else "LAN_HOST",
+                    c.macAddress.ifBlank { c.ipAddress },
+                    c.confidenceScore,
+                    c.openCameraPorts.joinToString(";"),
+                    c.bannerInfo.replace("\"", "'")
+                )
+            )
+        }
+        val body = sb.toString()
+        val sha = AdvancedSignalMath.computeSha256Hex(body)
+        val gpsLine = if (hasGps) String.format(Locale.US, "%.6f, %.6f", lat, lon) else "NO_GPS_FIX"
+        return "# OMNISENSE SECURITY & CCTV AUDIT REPORT\n# TIMESTAMP_MS: ${System.currentTimeMillis()}\n# GPS: $gpsLine\n# SHA-256: $sha\n$body"
+    }
 }

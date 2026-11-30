@@ -195,4 +195,221 @@ class ExampleUnitTest {
         assertTrue(blackBox.exportSealedCsv().contains("# SHA-256:"))
         assertTrue(blackBox.exportGpx().contains("<trkpt lat=\"23.750000\""))
     }
+
+    @Test
+    fun testHighSecurityOuiOpenDroneIdStalkerAndRfAudit() {
+        // 1. Real IEEE OUI lookup (Hikvision CCTV + DJI Drone + Randomized MAC check)
+        val hik = com.example.data.security.OuiVendorDatabase.lookupMac("B4:A3:82:11:22:33")
+        assertNotNull(hik)
+        assertEquals("Hikvision", hik!!.vendorName)
+        assertEquals(com.example.data.security.OuiCategory.CAMERA_CCTV, hik.category)
+
+        val dji = com.example.data.security.OuiVendorDatabase.lookupMac("60:60:1F:AA:BB:CC")
+        assertNotNull(dji)
+        assertEquals(com.example.data.security.OuiCategory.DRONE_UAV, dji!!.category)
+        assertTrue(com.example.data.security.OuiVendorDatabase.isRandomizedMac("DA:11:22:33:44:55"))
+
+        // 2. Real ASTM F3411 / OpenDroneID binary frame parsing (Basic ID 0x0 + Location 0x1 pack 0xF)
+        val pack = ByteArray(3 + 25 * 2)
+        pack[0] = 0xF0.toByte() // Message Pack
+        pack[1] = 25.toByte()
+        pack[2] = 2.toByte()
+        // Block 0: Basic ID (type 0x0), Multirotor (0x2), ID "UAV123456"
+        pack[3] = 0x00.toByte()
+        pack[4] = 0x02.toByte()
+        "UAV123456".toByteArray(Charsets.US_ASCII).copyInto(pack, 5)
+        // Block 1: Location (type 0x1), lat=23.7500000, lon=90.3900000, geoAlt=150m
+        val blk1 = 3 + 25
+        pack[blk1] = 0x10.toByte()
+        pack[blk1 + 2] = 90.toByte()
+        pack[blk1 + 3] = 20.toByte() // 5.0 m/s
+        val latInt = 237_500_000
+        val lonInt = 903_900_000
+        pack[blk1 + 5] = (latInt and 0xFF).toByte()
+        pack[blk1 + 6] = ((latInt ushr 8) and 0xFF).toByte()
+        pack[blk1 + 7] = ((latInt ushr 16) and 0xFF).toByte()
+        pack[blk1 + 8] = ((latInt ushr 24) and 0xFF).toByte()
+        pack[blk1 + 9] = (lonInt and 0xFF).toByte()
+        pack[blk1 + 10] = ((lonInt ushr 8) and 0xFF).toByte()
+        pack[blk1 + 11] = ((lonInt ushr 16) and 0xFF).toByte()
+        pack[blk1 + 12] = ((lonInt ushr 24) and 0xFF).toByte()
+        val parsed = com.example.data.security.OpenDroneIdParser.parseBleServiceData(pack)
+        assertNotNull(parsed)
+        assertEquals("UAV123456", parsed!!.droneId)
+        assertEquals(23.75, parsed.droneLat!!, 0.0001)
+        assertEquals(90.39, parsed.droneLon!!, 0.0001)
+        assertEquals(5.0f, parsed.speedMps!!, 0.01f)
+
+        // 3. Anti-Stalker persistence tracker across >150m displacement
+        val tracker = com.example.data.security.StalkerPersistenceTracker()
+        tracker.observe("fp_airtag_1", "Hidden Tag", "AA:BB:CC:11:22:33", "Apple Find My", -58f, true, 23.7500, 90.3900, 1000L)
+        tracker.observe("fp_airtag_1", "Hidden Tag", "AA:BB:CC:44:55:66", "Apple Find My", -55f, true, 23.7530, 90.3900, 12 * 60_000L)
+        val alerts = tracker.getActiveFollowAlerts(12 * 60_000L)
+        assertEquals(1, alerts.size)
+        assertTrue(alerts.first().followDistanceMeters > 300f)
+        assertTrue(alerts.first().followScorePercent >= 50)
+
+        // 4. Relative steering zone classification
+        assertEquals(com.example.data.security.SteeringZone.FRONT, com.example.data.security.TargetLockHomingEngine.classifySteeringZone(10f))
+        assertEquals(com.example.data.security.SteeringZone.HARD_LEFT, com.example.data.security.TargetLockHomingEngine.classifySteeringZone(-95f))
+        assertEquals(com.example.data.security.SteeringZone.SLIGHT_RIGHT, com.example.data.security.TargetLockHomingEngine.classifySteeringZone(40f))
+        assertEquals(com.example.data.security.SteeringZone.BEHIND, com.example.data.security.TargetLockHomingEngine.classifySteeringZone(170f))
+
+        // 5. Evil-Twin Wi-Fi audit
+        val evilDevices = listOf(
+            com.example.data.model.BleDevicePhysics(
+                address = "11:22:33:44:55:01",
+                name = "OfficeNet",
+                category = com.example.data.model.DeviceCategory.WIFI,
+                rawRssi = -60,
+                filteredRssi = -60f,
+                estimatedDistanceMeters = 5f,
+                minDistanceMeters = 4f,
+                maxDistanceMeters = 6f,
+                sphericalWaveAreaM2 = 0f,
+                circularFootprintAreaM2 = 0f,
+                uncertaintyRingAreaM2 = 0f,
+                spatialVolumeM3 = 0f,
+                powerFluxDensityUwM2 = 0f,
+                electricFieldMvM = 0f,
+                fresnelZoneRadiusMeters = 0f,
+                fsplDb = 0f,
+                wifiCapabilities = "WPA2"
+            ),
+            com.example.data.model.BleDevicePhysics(
+                address = "11:22:33:44:55:02",
+                name = "OfficeNet",
+                category = com.example.data.model.DeviceCategory.WIFI,
+                rawRssi = -42,
+                filteredRssi = -42f,
+                estimatedDistanceMeters = 1.5f,
+                minDistanceMeters = 1f,
+                maxDistanceMeters = 2f,
+                sphericalWaveAreaM2 = 0f,
+                circularFootprintAreaM2 = 0f,
+                uncertaintyRingAreaM2 = 0f,
+                spatialVolumeM3 = 0f,
+                powerFluxDensityUwM2 = 0f,
+                electricFieldMvM = 0f,
+                fresnelZoneRadiusMeters = 0f,
+                fsplDb = 0f,
+                wifiCapabilities = "Open"
+            )
+        )
+        val audits = com.example.data.security.RfAuditEngine.auditSpectrum(evilDevices)
+        assertEquals(1, audits.size)
+        assertEquals("EVIL_TWIN_WIFI", audits.first().category)
+    }
+
+    @Test
+    fun testUniverseEphemerisRelativityBlackHolesAndIssLookAngles() {
+        // 1. J2000.0 epoch Julian Date: 2000-01-01T12:00:00Z = 946728000000L ms -> JD 2451545.0
+        val jd2000 = com.example.data.universe.UniversePhysicsEngine.computeJulianDate(946_728_000_000L)
+        assertEquals(2_451_545.0, jd2000, 0.0001)
+
+        // 2. Solar & Lunar telemetry for Dhaka (23.75 N, 90.39 E) at June Solstice noon UTC (~06:00 UTC = 12:00 BST)
+        // 2025-06-21T06:00:00Z = 1750485600000L
+        val cosmicEast = com.example.data.universe.UniversePhysicsEngine.computeCosmicTelemetry(
+            utcMillis = 1_750_485_600_000L,
+            latDeg = 23.75,
+            lonDeg = 90.39,
+            altitudeMeters = 2000.0,
+            speedMps = 20.0f,
+            headingDeg = 90.0f, // Eastward
+            pitchDeg = -45.0f
+        )
+        assertTrue("Solar elevation at Dhaka noon on June solstice should be near zenith (>75 deg)", cosmicEast.solarElevationDeg > 75f)
+        assertTrue("Moon phase percentage must be 0..100", cosmicEast.moonPhasePercent in 0f..100f)
+        assertTrue("Air mass near zenith should be ~1.0..1.1", (cosmicEast.solarAirMass ?: 99f) in 1.0f..1.1f)
+        assertTrue("GR altitude time dilation at 2000m should be positive", cosmicEast.gravitationalTimeDilationNsDay > 0.0)
+        assertTrue("Eötvös delta g moving East should be negative (lighter)", cosmicEast.eotvosGravityDeltaMgal < 0.0)
+
+        val cosmicWest = com.example.data.universe.UniversePhysicsEngine.computeCosmicTelemetry(
+            utcMillis = 1_750_485_600_000L,
+            latDeg = 23.75,
+            lonDeg = 90.39,
+            altitudeMeters = 2000.0,
+            speedMps = 20.0f,
+            headingDeg = 270.0f, // Westward
+            pitchDeg = -45.0f
+        )
+        assertTrue("Eötvös delta g moving West should be > moving East", cosmicWest.eotvosGravityDeltaMgal > cosmicEast.eotvosGravityDeltaMgal)
+
+        // 3. Schwarzschild Radius of the Sun (~2953 m) & Hawking Temp (~6.17e-8 K)
+        val sunRs = com.example.data.universe.UniversePhysicsEngine.calculateSchwarzschildRadiusMeters(
+            com.example.data.universe.UniversePhysicsEngine.SOLAR_MASS_KG
+        )
+        assertEquals(2953.0, sunRs, 10.0)
+        val sunHawking = com.example.data.universe.UniversePhysicsEngine.calculateHawkingTemperatureKelvin(
+            com.example.data.universe.UniversePhysicsEngine.SOLAR_MASS_KG
+        )
+        assertTrue("Solar Hawking temperature ~6.17e-8 K", sunHawking in 5.5e-8..7.0e-8)
+
+        // 4. Lorentz Factor & Hubble Distance
+        assertEquals(1.0, com.example.data.universe.UniversePhysicsEngine.calculateLorentzFactor(0.0), 0.0001)
+        assertEquals(2.294, com.example.data.universe.UniversePhysicsEngine.calculateLorentzFactor(0.9), 0.01)
+        assertTrue("Hubble distance at z=1 should be > 2000 Mpc", com.example.data.universe.UniversePhysicsEngine.calculateHubbleDistanceMpc(1.0) > 2000.0)
+
+        // 5. 3D ECEF ISS Look-Angle Solver: directly overhead at 420 km -> slant ~420 km, elevation ~90 deg
+        val zenithPass = com.example.data.universe.SpaceWeatherHub.computeSatelliteLookAngles(
+            obsLat = 23.75,
+            obsLon = 90.39,
+            satLat = 23.75,
+            satLon = 90.39,
+            satAltKm = 420.0
+        )
+        assertEquals(420.0, zenithPass.first, 0.5)
+        assertEquals(90.0f, zenithPass.third, 0.5f)
+    }
+
+    @Test
+    fun testPlanetaryEphemerisJplCadAndWifiChannelAnalyzer() {
+        // 1. Keplerian planets at Dhaka: verify all 5 planets produce valid distances & light travel times
+        val nowMs = 1_750_485_600_000L
+        val planets = com.example.data.universe.PlanetaryEphemerisEngine.computeVisiblePlanets(nowMs, 23.75, 90.39)
+        assertEquals(5, planets.size)
+        val jupiter = planets.first { it.id == "jupiter" }
+        assertTrue("Jupiter distance should be ~4..6.5 AU", jupiter.distanceAu in 3.8..6.8)
+        assertTrue("Jupiter light time should be >30 min", jupiter.lightTimeMinutes > 30.0)
+
+        // 2. Solar twilight & cosmic orbital speed (~29.2..30.3 km/s)
+        val twilight = com.example.data.universe.PlanetaryEphemerisEngine.computeSolarTwilightAndCosmicSpeed(nowMs, 23.75, 90.39)
+        assertTrue("Daylight on June solstice at 23.75N should be >13h", twilight.daylightHours in 13.0..14.0)
+        assertTrue("Earth solar orbital speed should be ~29..30.5 km/s", twilight.earthSolarOrbitalSpeedKmS in 29.0..30.5)
+        assertTrue("Sun light travel time should be ~8.1..8.5 min", twilight.sunLightTravelMinutes in 8.1..8.5)
+
+        // 3. Sky-aim matcher exactly centered on Polaris (~2.53h, +89.264 deg)
+        val match = com.example.data.universe.PlanetaryEphemerisEngine.findClosestSkyTarget(2.53, 89.264, planets)
+        assertTrue(match.nameEn.contains("Polaris"))
+        assertEquals(0.0f, match.angularSeparationDeg, 0.2f)
+
+        // 4. Wi-Fi channel frequency converter & congestion scoring
+        assertEquals(1, com.example.data.spectrum.WifiChannelAnalyzer.frequencyToChannel(2412))
+        assertEquals(6, com.example.data.spectrum.WifiChannelAnalyzer.frequencyToChannel(2437))
+        assertEquals(149, com.example.data.spectrum.WifiChannelAnalyzer.frequencyToChannel(5745))
+        val sampleAps = listOf(
+            com.example.data.model.BleDevicePhysics(
+                address = "00:11:22:33:44:01",
+                name = "BusyRouter",
+                category = com.example.data.model.DeviceCategory.WIFI,
+                frequencyMhz = 2412f,
+                rawRssi = -45,
+                filteredRssi = -45f,
+                estimatedDistanceMeters = 2f,
+                minDistanceMeters = 1.5f,
+                maxDistanceMeters = 2.5f,
+                sphericalWaveAreaM2 = 0f,
+                circularFootprintAreaM2 = 0f,
+                uncertaintyRingAreaM2 = 0f,
+                spatialVolumeM3 = 0f,
+                powerFluxDensityUwM2 = 0f,
+                electricFieldMvM = 0f,
+                fresnelZoneRadiusMeters = 0f,
+                fsplDb = 0f
+            )
+        )
+        val audit = com.example.data.spectrum.WifiChannelAnalyzer.analyze(sampleAps)
+        assertEquals(1, audit.totalWifiAps)
+        assertTrue("Channel 6 or 11 should be cleaner than Ch 1", audit.best24GhzChannel != 1)
+    }
 }

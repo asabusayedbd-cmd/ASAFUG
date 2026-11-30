@@ -26,11 +26,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.location.GnssSatellitePoint
 import com.example.data.model.KinematicsData
 import com.example.data.physics.PhysicsCalculator
+import com.example.data.universe.CosmicTelemetrySnapshot
+import com.example.data.universe.SpaceWeatherState
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
 import com.example.ui.components.ArtificialHorizonView
+import com.example.ui.components.CosmicMuonDetectorCard
+import com.example.ui.components.CosmicUniverseCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.GForceBallView
 import com.example.ui.components.SpeedometerView
@@ -50,10 +55,17 @@ import java.util.Locale
 @Composable
 fun KinematicsScreen(
     kinematics: KinematicsData,
+    gnssSatellites: List<GnssSatellitePoint>,
+    cosmicTelemetry: CosmicTelemetrySnapshot,
+    spaceWeatherState: SpaceWeatherState,
+    baroAltitudeMeters: Float,
+    hasCameraPermission: Boolean,
     strings: UiStrings,
     language: AppLanguage,
     hasLocationPermission: Boolean,
     onRequestLocationRefresh: () -> Unit,
+    onRefreshSpaceWeather: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
     onResetTripStats: () -> Unit,
     onTareTilt: () -> Unit,
     modifier: Modifier = Modifier
@@ -610,6 +622,28 @@ fun KinematicsScreen(
                     )
                 }
             }
+        }
+
+        // 8. Universe-Level Cosmic & Orbital Space-Time Observatory
+        item {
+            CosmicUniverseCard(
+                kinematics = kinematics,
+                satellites = gnssSatellites,
+                cosmic = cosmicTelemetry,
+                spaceWeather = spaceWeatherState,
+                isBangla = isBangla,
+                onRefreshSpaceWeather = onRefreshSpaceWeather
+            )
+        }
+
+        // 9. Dark-Frame CMOS Cosmic-Ray Muon / Ionizing Particle Counter
+        item {
+            CosmicMuonDetectorCard(
+                hasCameraPermission = hasCameraPermission,
+                baroAltitudeMeters = baroAltitudeMeters,
+                isBangla = isBangla,
+                onRequestCameraPermission = onRequestCameraPermission
+            )
         }
 
         item {

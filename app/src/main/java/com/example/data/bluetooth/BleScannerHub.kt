@@ -262,8 +262,9 @@ class BleScannerHub(private val context: Context) {
     private fun processBleScanResult(result: ScanResult) {
         val device = result.device ?: return
         val address = device.address ?: return
+        val scanRecord = result.scanRecord
         val name = try {
-            result.scanRecord?.deviceName ?: device.name ?: "BLE Node ${address.takeLast(5)}"
+            scanRecord?.deviceName ?: device.name ?: "BLE Node ${address.takeLast(5)}"
         } catch (_: Exception) {
             "BLE Node ${address.takeLast(5)}"
         }
@@ -275,22 +276,73 @@ class BleScannerHub(private val context: Context) {
             _rfConfig.value.referenceTxPower
         }
 
+        val serviceUuidsHex = try {
+            scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        var openDroneSummary = ""
+        try {
+            val sData = scanRecord?.serviceData
+            if (sData != null) {
+                for ((uuid, bytes) in sData) {
+                    if (uuid.uuid.toString().uppercase().contains("FFFA") && bytes != null) {
+                        val parsed = com.example.data.security.OpenDroneIdParser.parseBleServiceData(bytes)
+                        if (parsed != null) {
+                            openDroneSummary = parsed.toSummary()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        var companyId: Int? = null
+        var mfgFirstByte: Int? = null
+        var mfgPrefixHex = ""
         val mfgSpec = try {
-            val msd = result.scanRecord?.manufacturerSpecificData
+            val msd = scanRecord?.manufacturerSpecificData
             if (msd != null && msd.size() > 0) {
-                PhysicsCalculator.identifyBleCompany(msd.keyAt(0)) ?: ""
+                companyId = msd.keyAt(0)
+                val data = msd.valueAt(0)
+                if (data != null && data.isNotEmpty()) {
+                    mfgFirstByte = data[0].toInt() and 0xFF
+                    mfgPrefixHex = data.take(3).joinToString("") { "%02X".format(it) }
+                }
+                PhysicsCalculator.identifyBleCompany(companyId) ?: ""
             } else ""
         } catch (_: Exception) {
             ""
+        }
+
+        val trackerClass = com.example.data.security.OuiVendorDatabase.classifyBleTrackerType(
+            companyId = companyId,
+            mfgDataFirstByte = mfgFirstByte,
+            serviceUuidsHex = serviceUuidsHex
+        )
+        val combinedSpec = listOfNotNull(
+            mfgSpec.takeIf { it.isNotBlank() },
+            trackerClass
+        ).distinct().joinToString(" • ")
+
+        val fpSource = "${companyId ?: 0}|$mfgPrefixHex|${serviceUuidsHex.sorted().joinToString(",")}|$txPower"
+        val bleFingerprint = if (companyId != null || serviceUuidsHex.isNotEmpty()) {
+            com.example.data.physics.AdvancedSignalMath.computeSha256Hex(fpSource).take(16)
+        } else {
+            address
         }
 
         updateDevice(
             address = address,
             name = name,
             transportType = "BLE",
-            manufacturerOrSpec = mfgSpec,
+            manufacturerOrSpec = combinedSpec,
             rawRssi = rawRssi,
-            txPower = txPower
+            txPower = txPower,
+            bleCompanyId = companyId,
+            bleFingerprint = bleFingerprint,
+            serviceUuidsHex = serviceUuidsHex,
+            openDroneIdSummary = openDroneSummary
         )
     }
 
@@ -300,7 +352,11 @@ class BleScannerHub(private val context: Context) {
         transportType: String,
         manufacturerOrSpec: String,
         rawRssi: Int,
-        txPower: Int
+        txPower: Int,
+        bleCompanyId: Int? = null,
+        bleFingerprint: String = "",
+        serviceUuidsHex: List<String> = emptyList(),
+        openDroneIdSummary: String = ""
     ) {
         val config = _rfConfig.value
 
@@ -364,6 +420,8 @@ class BleScannerHub(private val context: Context) {
         val fresnelRadius = PhysicsCalculator.calculateFresnelZoneRadius(distance, config.frequencyGhz)
         val fspl = PhysicsCalculator.calculateFspl(distance, config.frequencyGhz * 1000f)
 
+        val ouiMatch = com.example.data.security.OuiVendorDatabase.lookupMac(address)
+
         val updatedDevice = BleDevicePhysics(
             address = address,
             name = name,
@@ -391,7 +449,12 @@ class BleScannerHub(private val context: Context) {
             rawBearingDegrees = bearing,
             isBearingCalibrated = isBearingCalibrated,
             lastSeenTimestampMs = System.currentTimeMillis(),
-            rssiHistory = history.toList()
+            rssiHistory = history.toList(),
+            vendorOuiName = ouiMatch?.vendorName.orEmpty(),
+            bleCompanyId = bleCompanyId,
+            bleFingerprint = bleFingerprint,
+            serviceUuidsHex = serviceUuidsHex,
+            openDroneIdSummary = openDroneIdSummary
         )
 
         val currentList = _detectedDevices.value.toMutableList()
