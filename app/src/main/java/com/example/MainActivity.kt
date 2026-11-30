@@ -54,17 +54,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.bluetooth.BleGattProbeHub
 import com.example.data.bluetooth.BleScannerHub
 import com.example.data.location.LocationProviderHub
 import com.example.data.sensor.SensorManagerHub
+import com.example.data.sensor.UltrasonicSonarEngine
 import com.example.data.spectrum.NearbySpectrumHub
+import com.example.data.spectrum.SpatialHeatmapEngine
+import com.example.data.spectrum.WifiAwareMeshHub
+import com.example.data.telemetry.BlackBoxRecorder
 import com.example.i18n.AppLanguage
 import com.example.i18n.AppStrings
 import com.example.i18n.UiStrings
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.abs
 import com.example.ui.screens.EnvironmentScreen
 import com.example.ui.screens.KinematicsScreen
 import com.example.ui.screens.PhysicsLabScreen
@@ -87,6 +96,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var bleHub: BleScannerHub
     private lateinit var spectrumHub: NearbySpectrumHub
     private lateinit var locationHub: LocationProviderHub
+    private lateinit var sonarEngine: UltrasonicSonarEngine
+    private lateinit var heatmapEngine: SpatialHeatmapEngine
+    private lateinit var wifiAwareMeshHub: WifiAwareMeshHub
+    private lateinit var bleGattProbeHub: BleGattProbeHub
+    private lateinit var blackBoxRecorder: BlackBoxRecorder
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +110,11 @@ class MainActivity : ComponentActivity() {
         bleHub = BleScannerHub(applicationContext)
         spectrumHub = NearbySpectrumHub(applicationContext)
         locationHub = LocationProviderHub(applicationContext, sensorHub)
+        sonarEngine = UltrasonicSonarEngine(applicationContext)
+        heatmapEngine = SpatialHeatmapEngine()
+        wifiAwareMeshHub = WifiAwareMeshHub(applicationContext)
+        bleGattProbeHub = BleGattProbeHub(applicationContext)
+        blackBoxRecorder = BlackBoxRecorder()
 
         setContent {
             MyApplicationTheme {
@@ -103,7 +122,12 @@ class MainActivity : ComponentActivity() {
                     sensorHub = sensorHub,
                     bleHub = bleHub,
                     spectrumHub = spectrumHub,
-                    locationHub = locationHub
+                    locationHub = locationHub,
+                    sonarEngine = sonarEngine,
+                    heatmapEngine = heatmapEngine,
+                    wifiAwareMeshHub = wifiAwareMeshHub,
+                    bleGattProbeHub = bleGattProbeHub,
+                    blackBoxRecorder = blackBoxRecorder
                 )
             }
         }
@@ -115,6 +139,8 @@ class MainActivity : ComponentActivity() {
         bleHub.stop()
         spectrumHub.stop()
         locationHub.stop()
+        wifiAwareMeshHub.stop()
+        bleGattProbeHub.disconnect()
     }
 }
 
@@ -142,8 +168,14 @@ fun OmniSenseApp(
     sensorHub: SensorManagerHub,
     bleHub: BleScannerHub,
     spectrumHub: NearbySpectrumHub,
-    locationHub: LocationProviderHub
+    locationHub: LocationProviderHub,
+    sonarEngine: UltrasonicSonarEngine,
+    heatmapEngine: SpatialHeatmapEngine,
+    wifiAwareMeshHub: WifiAwareMeshHub,
+    bleGattProbeHub: BleGattProbeHub,
+    blackBoxRecorder: BlackBoxRecorder
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var currentTab by remember { mutableStateOf(OmniSenseTab.RADAR) }
     var currentLanguage by remember { mutableStateOf(AppLanguage.BANGLA) }
@@ -153,6 +185,12 @@ fun OmniSenseApp(
     val kinematicsData by sensorHub.kinematicsData.collectAsStateWithLifecycle()
     val hardwareSensors by sensorHub.hardwareSensors.collectAsStateWithLifecycle()
     val telemetryStream by sensorHub.telemetryStream.collectAsStateWithLifecycle()
+    val calibrationState by sensorHub.calibrationState.collectAsStateWithLifecycle()
+    val sonarResult by sonarEngine.result.collectAsStateWithLifecycle()
+    val heatmapState by heatmapEngine.state.collectAsStateWithLifecycle()
+    val meshState by wifiAwareMeshHub.state.collectAsStateWithLifecycle()
+    val gattReading by bleGattProbeHub.reading.collectAsStateWithLifecycle()
+    val blackBoxState by blackBoxRecorder.state.collectAsStateWithLifecycle()
 
     val rfConfig by bleHub.rfConfig.collectAsStateWithLifecycle()
     val bleDevices by bleHub.detectedDevices.collectAsStateWithLifecycle()
@@ -192,6 +230,7 @@ fun OmniSenseApp(
         locationHub.checkPermission()
         locationHub.start(scope)
         sensorHub.refreshAcousticPermission()
+        wifiAwareMeshHub.start(scope)
     }
 
     val enableBluetoothLauncher = rememberLauncherForActivityResult(
@@ -223,6 +262,39 @@ fun OmniSenseApp(
         bleHub.start(scope)
         spectrumHub.start(scope)
         locationHub.start(scope)
+        wifiAwareMeshHub.start(scope)
+    }
+
+    // Periodic 2 Hz Spatial Heatmap, Wi-Fi Aware Mesh telemetry, & Black-Box Recorder sampler
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            val env = sensorHub.environmentalData.value
+            val kin = sensorHub.kinematicsData.value
+            val nearby = bleHub.detectedDevices.value + spectrumHub.extraDetectedDevices.value
+
+            val magRef = env.magBaselineTareUt ?: if (env.hasWmmCalibration) env.wmmExpectedFieldUt else 45f
+            val magDelta = abs(env.totalMagneticFieldUf - magRef)
+            val strongestRf = nearby.filter { it.hasSignalMetrics }.maxOfOrNull { it.filteredRssi }
+
+            heatmapEngine.recordSample(
+                xMeters = kin.localPosXMeters,
+                yMeters = kin.localPosYMeters,
+                magDeltaUt = magDelta,
+                rfDbm = strongestRf,
+                soundDb = if (env.micPermissionGranted) env.soundLevelDb else null,
+                lat = if (kin.hasGpsFix) kin.latitude else null,
+                lon = if (kin.hasGpsFix) kin.longitude else null
+            )
+
+            wifiAwareMeshHub.updateLocalTelemetry(
+                headingDeg = kin.azimuthYawDeg,
+                speedKmh = kin.fusedSpeedMps * 3.6f,
+                pressureHpa = env.pressureHpa
+            )
+
+            blackBoxRecorder.recordFrame(env = env, kin = kin, nearbyCount = nearby.size)
+            delay(500)
+        }
     }
 
     DisposableEffect(Unit) {
@@ -231,6 +303,8 @@ fun OmniSenseApp(
             bleHub.stop()
             spectrumHub.stop()
             locationHub.stop()
+            wifiAwareMeshHub.stop()
+            bleGattProbeHub.disconnect()
         }
     }
 
@@ -282,6 +356,9 @@ fun OmniSenseApp(
                     hasBluetoothPermission = hasBluetoothPermission,
                     kinematics = kinematicsData,
                     environmentalData = envData,
+                    heatmapState = heatmapState,
+                    meshState = meshState,
+                    gattReading = gattReading,
                     strings = strings,
                     language = currentLanguage,
                     onRequestBluetoothPermission = { requestAllSensorPermissions() },
@@ -294,18 +371,45 @@ fun OmniSenseApp(
                         spectrumHub.refreshNow()
                         bleHub.startScanning()
                     },
-                    onTareMagnetic = { sensorHub.tareMagneticBaseline() }
+                    onTareMagnetic = { sensorHub.tareMagneticBaseline() },
+                    onClearHeatmap = { heatmapEngine.clear() },
+                    onExportHeatmapGeoJson = {
+                        val geoJson = heatmapEngine.exportGeoJson(
+                            originLat = kinematicsData.latitude,
+                            originLon = kinematicsData.longitude,
+                            hasGpsOrigin = kinematicsData.hasGpsFix
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/geo+json"
+                            putExtra(Intent.EXTRA_SUBJECT, "OmniSense Spatial Heatmap GeoJSON")
+                            putExtra(Intent.EXTRA_TEXT, geoJson)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, strings.exportGeoJsonBtn))
+                    },
+                    onStartWifiMesh = { wifiAwareMeshHub.start(scope) },
+                    onProbeBleGatt = { address, name -> bleGattProbeHub.probeDevice(address, name) },
+                    onDisconnectBleGatt = { bleGattProbeHub.disconnect() }
                 )
 
                 OmniSenseTab.ENVIRONMENT -> EnvironmentScreen(
                     environmentalData = envData,
                     hardwareSensors = hardwareSensors,
+                    calibrationState = calibrationState,
+                    sonarResult = sonarResult,
                     strings = strings,
                     language = currentLanguage,
                     onRequestMicPermission = {
                         permissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                     },
-                    onTareBaroAltitude = { sensorHub.tareBarometerAltitude() }
+                    onTareBaroAltitude = { sensorHub.tareBarometerAltitude() },
+                    onStartMagCalibration = { sensorHub.calibrationManager.startMagCalibration() },
+                    onStartGyroZeroing = { sensorHub.calibrationManager.startGyroZeroing() },
+                    onSetSplOffset = { sensorHub.calibrationManager.setSplOffsetDb(it) },
+                    onResetCalibration = { sensorHub.calibrationManager.resetAll() },
+                    onTriggerSonarPing = {
+                        val temp = if (envData.hasThermometer) envData.ambientTempCelsius else 22f
+                        sonarEngine.triggerSonarPing(scope, temp)
+                    }
                 )
 
                 OmniSenseTab.KINEMATICS -> KinematicsScreen(
@@ -340,7 +444,12 @@ fun OmniSenseApp(
                     telemetryStream = telemetryStream,
                     environmentalData = envData,
                     kinematics = kinematicsData,
-                    strings = strings
+                    blackBoxState = blackBoxState,
+                    strings = strings,
+                    onToggleBlackBox = { blackBoxRecorder.toggleRecording() },
+                    onClearBlackBox = { blackBoxRecorder.clear() },
+                    onGetSealedCsv = { blackBoxRecorder.exportSealedCsv() },
+                    onGetGpx = { blackBoxRecorder.exportGpx() }
                 )
             }
         }

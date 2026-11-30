@@ -49,6 +49,8 @@ data class KinematicsData(
     val maxSpeedMps: Float = 0f,
     val avgSpeedMps: Float = 0f,
     val totalDistanceMeters: Float = 0f,
+    val localPosXMeters: Float = 0f,
+    val localPosYMeters: Float = 0f,
     val hasDetectedStep: Boolean = false,
     val strideLengthMeters: Float = 0f,
     val kineticEnergyJoules: Float = 0f,
@@ -65,14 +67,18 @@ data class KinematicsData(
     val surfaceSlopeDeg: Float = 0f,
     val surfaceGradePercent: Float = 0f,
 
-    // Seismic, Micro-Vibrations & Mechanical RPM FFT
+    // Seismic, Micro-Vibrations & Mechanical RPM FFT (with 2x/3x Harmonics & STA/LTA)
     val peakGroundAccPgaG: Float = 0.0f,
     val modifiedMercalliIntensity: Float = 1.0f,
     val vibrationRmsMps2: Float = 0f,
     val vibrationPeakHz: Float = 0f,
+    val vibSecondHarmonicHz: Float = 0f,
+    val vibThirdHarmonicHz: Float = 0f,
     val vibrationRpm: Float = 0f,
+    val staLtaRatio: Float = 1.0f,
+    val seismicTriggerActive: Boolean = false,
 
-    // Real Geolocation, GNSS Satellites & Place
+    // Real Geolocation, GNSS Satellites, Raw L5/Multipath & Place
     val hasGpsFix: Boolean = false,
     val placeName: String = "",
     val placeFullAddress: String = "",
@@ -88,6 +94,9 @@ data class KinematicsData(
     val satellitesUsed: Int = 0,
     val avgCn0DbHz: Float = 0f,
     val gnssConstellations: String = "",
+    val l5SatelliteCount: Int = 0,
+    val multipathCount: Int = 0,
+    val gnssClockBiasUncertaintyNs: Double = 0.0,
 
     // Geodetic Physics (WGS84 Somigliana)
     val theoreticalGravityMps2: Double = 9.80665,

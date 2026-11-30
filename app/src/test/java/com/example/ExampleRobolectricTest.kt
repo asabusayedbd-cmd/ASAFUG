@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import android.location.Address
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.calibration.CalibrationManager
 import com.example.data.location.ReverseGeocodeFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -66,5 +67,36 @@ class ExampleRobolectricTest {
     assertNotNull(resolved)
     assertEquals("42 Satmasjid Road, Dhanmondi, Dhaka", resolved!!.primaryTitle)
     assertTrue(resolved.fullAddress.contains("1209"))
+  }
+
+  @Test
+  fun `calibration manager persists mag ellipsoid offset and spl offset`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val manager = CalibrationManager(context)
+    manager.startMagCalibration()
+    val signs = listOf(-1f, 1f)
+    for (sx in signs) {
+      for (sy in signs) {
+        for (sz in signs) {
+          repeat(20) {
+            manager.recordMagSample(10f + sx * 40f, -5f + sy * 40f, 2f + sz * 40f)
+          }
+        }
+      }
+    }
+    manager.setSplOffsetDb(3.5f)
+
+    val reloaded = CalibrationManager(context)
+    val st = reloaded.state.value
+    assertTrue(st.isMagCalibrated)
+    assertEquals(10f, st.magOffsetX, 0.5f)
+    assertEquals(-5f, st.magOffsetY, 0.5f)
+    assertEquals(2f, st.magOffsetZ, 0.5f)
+    assertEquals(3.5f, st.splOffsetDb, 0.01f)
+
+    val (cx, cy, cz) = reloaded.applyMagCalibration(50f, -5f, 2f)
+    assertEquals(40f, cx, 0.5f)
+    assertEquals(0f, cy, 0.5f)
+    assertEquals(0f, cz, 0.5f)
   }
 }

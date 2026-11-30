@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Geocoder
+import android.location.GnssMeasurement
+import android.location.GnssMeasurementsEvent
 import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
@@ -57,6 +59,7 @@ class LocationProviderHub(
     private var locationCallback: LocationCallback? = null
     private var nativeListener: LocationListener? = null
     private var gnssCallback: GnssStatus.Callback? = null
+    private var gnssMeasurementsCallback: GnssMeasurementsEvent.Callback? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var hubScope: CoroutineScope? = null
 
@@ -198,6 +201,42 @@ class LocationProviderHub(
             } else {
                 @Suppress("DEPRECATION")
                 locationManager?.registerGnssStatusCallback(gCallback, Handler(Looper.getMainLooper()))
+            }
+        } catch (_: Exception) {}
+
+        // 3b. Register Raw GNSS Carrier Measurements Callback (L5 Dual-Freq, Multipath, Clock Bias)
+        try {
+            val measCallback = object : GnssMeasurementsEvent.Callback() {
+                override fun onGnssMeasurementsReceived(eventArgs: GnssMeasurementsEvent) {
+                    var l5Count = 0
+                    var multipathCount = 0
+                    for (m in eventArgs.measurements) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && m.hasCarrierFrequencyHz()) {
+                            val freqHz = m.carrierFrequencyHz
+                            if (freqHz in 1_160_000_000f..1_210_000_000f) {
+                                l5Count++
+                            }
+                        }
+                        if (m.multipathIndicator == GnssMeasurement.MULTIPATH_INDICATOR_DETECTED) {
+                            multipathCount++
+                        }
+                    }
+                    val clockBiasUncNs = if (eventArgs.clock.hasBiasUncertaintyNanos()) {
+                        eventArgs.clock.biasUncertaintyNanos
+                    } else 0.0
+                    sensorHub.updateGnssMeasurements(
+                        l5Count = l5Count,
+                        multipathCount = multipathCount,
+                        clockBiasUncNs = clockBiasUncNs
+                    )
+                }
+            }
+            gnssMeasurementsCallback = measCallback
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                locationManager?.registerGnssMeasurementsCallback(context.mainExecutor, measCallback)
+            } else {
+                @Suppress("DEPRECATION")
+                locationManager?.registerGnssMeasurementsCallback(measCallback, Handler(Looper.getMainLooper()))
             }
         } catch (_: Exception) {}
 
@@ -410,6 +449,12 @@ class LocationProviderHub(
             } catch (_: Exception) {}
         }
         gnssCallback = null
+        gnssMeasurementsCallback?.let {
+            try {
+                locationManager?.unregisterGnssMeasurementsCallback(it)
+            } catch (_: Exception) {}
+        }
+        gnssMeasurementsCallback = null
         networkCallback?.let {
             try {
                 connectivityManager?.unregisterNetworkCallback(it)

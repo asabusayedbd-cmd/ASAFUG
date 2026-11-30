@@ -385,6 +385,33 @@ fun KinematicsScreen(
                             color = TextSecondary
                         )
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatChip(
+                            label = strings.gnssL5Label,
+                            value = "${kinematics.l5SatelliteCount}",
+                            unit = "L5",
+                            color = if (kinematics.l5SatelliteCount > 0) NeonEmerald else CyberCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatChip(
+                            label = strings.gnssMultipathLabel,
+                            value = "${kinematics.multipathCount}",
+                            unit = "MP",
+                            color = if (kinematics.multipathCount > 2) ElectricAmber else NeonEmerald,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatChip(
+                            label = strings.gnssClockBiasLabel,
+                            value = if (kinematics.gnssClockBiasUncertaintyNs > 0.0) String.format(Locale.US, "%.0f", kinematics.gnssClockBiasUncertaintyNs) else "---",
+                            unit = if (kinematics.gnssClockBiasUncertaintyNs > 0.0) "ns" else "",
+                            color = PlasmaMagenta,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }
@@ -561,6 +588,26 @@ fun KinematicsScreen(
                     StatChip(strings.vibRmsLabel, String.format(Locale.US, "%.3f", kinematics.vibrationRmsMps2), "m/s²", CyberCyan, Modifier.weight(1f))
                     StatChip(strings.vibPeakHzLabel, String.format(Locale.US, "%.1f", kinematics.vibrationPeakHz), "Hz", ElectricAmber, Modifier.weight(1f))
                     StatChip(strings.vibRpmLabel, String.format(Locale.US, "%.0f", kinematics.vibrationRpm), "RPM", NeonEmerald, Modifier.weight(1f))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatChip(
+                        label = strings.vibHarmonicsLabel,
+                        value = if (kinematics.vibSecondHarmonicHz > 0f) {
+                            String.format(Locale.US, "%.0f / %.0f", kinematics.vibSecondHarmonicHz, kinematics.vibThirdHarmonicHz)
+                        } else "---",
+                        unit = "Hz",
+                        color = PlasmaMagenta,
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    StatChip(
+                        label = strings.staLtaLabel,
+                        value = String.format(Locale.US, "%.2f×", kinematics.staLtaRatio),
+                        unit = if (kinematics.seismicTriggerActive) "TRIG" else "",
+                        color = if (kinematics.seismicTriggerActive) LaserCrimson else CyberCyan,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

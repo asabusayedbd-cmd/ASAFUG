@@ -1,9 +1,15 @@
 package com.example
 
+import com.example.data.model.EnvironmentalData
+import com.example.data.model.KinematicsData
 import com.example.data.model.RunningStats
+import com.example.data.physics.AdvancedSignalMath
 import com.example.data.physics.KalmanFilter1D
 import com.example.data.physics.PhysicsCalculator
+import com.example.data.spectrum.SpatialHeatmapEngine
+import com.example.data.telemetry.BlackBoxRecorder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -120,5 +126,73 @@ class ExampleUnitTest {
         assertEquals("Apple Inc.", PhysicsCalculator.identifyBleCompany(0x004C))
         assertEquals("Samsung Electronics", PhysicsCalculator.identifyBleCompany(0x0075))
         assertEquals("Google LLC", PhysicsCalculator.identifyBleCompany(0x00E0))
+    }
+
+    @Test
+    fun testAdvancedSignalMathHarmonicsTrilaterationSonarAndSha256() {
+        // 1. Vibration harmonics (12 Hz fundamental + 24 Hz 2nd harmonic)
+        val sr = 100f
+        val samples = FloatArray(64) { i ->
+            (9.81 + 1.4 * sin(2.0 * PI * 12.0 * i / sr) + 0.5 * sin(2.0 * PI * 24.0 * i / sr)).toFloat()
+        }
+        val harmonics = AdvancedSignalMath.computeVibrationHarmonics(samples, sr)
+        assertEquals(12.0f, harmonics.fundamentalHz, 1.5f)
+        assertEquals(24.0f, harmonics.secondHarmonicHz, 2.5f)
+        assertTrue(AdvancedSignalMath.computeStaLtaRatio(0.4f, 0.1f) >= 3.9f)
+
+        // 2. 2D Gauss-Newton Trilateration at target (3.0, 4.0)
+        val anchors = listOf(
+            (0f to 0f) to 5.0f,
+            (6f to 0f) to 5.0f,
+            (0f to 8f) to 5.0f
+        )
+        val solved = AdvancedSignalMath.solve2DTrilateration(anchors)
+        assertNotNull(solved)
+        assertEquals(3.0f, solved!!.first, 0.05f)
+        assertEquals(4.0f, solved.second, 0.05f)
+
+        // 3. Ultrasonic Chirp cross-correlation echo at 1.5m round-trip
+        val audioSr = 44100
+        val speedOfSound = 343f
+        val chirp = AdvancedSignalMath.generateUltrasonicChirp(audioSr, durationMs = 4)
+        val delaySamples = ((2.0 * 1.5 / speedOfSound) * audioSr).toInt()
+        val rec = ShortArray(5000)
+        val directStart = 200
+        for (i in chirp.indices) {
+            rec[directStart + i] = chirp[i]
+            rec[directStart + delaySamples + i] = (rec[directStart + delaySamples + i] + (chirp[i] * 0.4).toInt()).toShort()
+        }
+        val echo = AdvancedSignalMath.computeCrossCorrelationEchoMeters(rec, rec.size, chirp, audioSr, speedOfSound)
+        assertNotNull(echo)
+        assertEquals(1.5f, echo!!.first, 0.08f)
+
+        // 4. SHA-256 hex digest length = 64
+        val hash = AdvancedSignalMath.computeSha256Hex("omnisense")
+        assertEquals(64, hash.length)
+    }
+
+    @Test
+    fun testSpatialHeatmapAndBlackBoxExports() {
+        val heatmap = SpatialHeatmapEngine()
+        heatmap.recordSample(0.1f, 0.1f, magDeltaUt = 5f, rfDbm = -60f, soundDb = 50f, lat = 23.75, lon = 90.39)
+        heatmap.recordSample(0.2f, 0.1f, magDeltaUt = 15f, rfDbm = -50f, soundDb = 60f, lat = 23.75, lon = 90.39)
+        assertEquals(1, heatmap.state.value.cells.size)
+        assertEquals(10f, heatmap.state.value.cells.first().magDeltaUt, 0.01f)
+        val geoJson = heatmap.exportGeoJson(23.75, 90.39, hasGpsOrigin = true)
+        assertTrue(geoJson.contains("FeatureCollection"))
+        assertTrue(geoJson.contains("omnisense_sha256"))
+
+        val blackBox = BlackBoxRecorder()
+        blackBox.startRecording()
+        blackBox.recordFrame(
+            env = EnvironmentalData(pressureHpa = 1012f, totalMagneticFieldUf = 44f, soundLevelDb = 55f),
+            kin = KinematicsData(hasGpsFix = true, latitude = 23.75, longitude = 90.39, fusedSpeedMps = 1.5f),
+            nearbyCount = 4
+        )
+        blackBox.stopRecording()
+        assertEquals(1, blackBox.state.value.frameCount)
+        assertEquals(64, blackBox.state.value.sha256Seal.length)
+        assertTrue(blackBox.exportSealedCsv().contains("# SHA-256:"))
+        assertTrue(blackBox.exportGpx().contains("<trkpt lat=\"23.750000\""))
     }
 }

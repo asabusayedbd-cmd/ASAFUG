@@ -26,11 +26,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.calibration.CalibrationState
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.HardwareSensorInfo
 import com.example.data.physics.PhysicsCalculator
+import com.example.data.sensor.SonarEchoResult
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
+import com.example.ui.components.CalibrationLabCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.StatChip
 import com.example.ui.components.StatsSummaryRow
@@ -52,10 +55,17 @@ import java.util.Locale
 fun EnvironmentScreen(
     environmentalData: EnvironmentalData,
     hardwareSensors: List<HardwareSensorInfo>,
+    calibrationState: CalibrationState,
+    sonarResult: SonarEchoResult,
     strings: UiStrings,
     language: AppLanguage,
     onRequestMicPermission: () -> Unit,
     onTareBaroAltitude: () -> Unit,
+    onStartMagCalibration: () -> Unit,
+    onStartGyroZeroing: () -> Unit,
+    onSetSplOffset: (Float) -> Unit,
+    onResetCalibration: () -> Unit,
+    onTriggerSonarPing: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -184,8 +194,56 @@ fun EnvironmentScreen(
                         unit = "dB",
                         strings = strings
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = onTriggerSonarPing,
+                            enabled = !sonarResult.isMeasuring,
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = CyberCyan),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1.2f).testTag("sonar_ping_btn")
+                        ) {
+                            Text(
+                                text = if (sonarResult.isMeasuring) (if (isBangla) "পিং হচ্ছে..." else "PINGING...") else strings.sonarPingBtn,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        StatChip(
+                            label = strings.sonarEchoLabel,
+                            value = sonarResult.echoDistanceMeters?.let { String.format(Locale.US, "%.2f", it) } ?: "---",
+                            unit = if (sonarResult.echoDistanceMeters != null) "m" else "",
+                            color = if (sonarResult.echoDistanceMeters != null) NeonEmerald else TextMuted,
+                            modifier = Modifier.weight(0.9f)
+                        )
+                    }
+                    if (sonarResult.statusNote.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "c = ${String.format(Locale.US, "%.1f", sonarResult.speedOfSoundMps)} m/s • ${sonarResult.statusNote}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted
+                        )
+                    }
                 }
             }
+        }
+
+        // Pro Sensor Calibration Lab (3D Ellipsoid Mag + Gyro Zero-Bias + SPL Reference)
+        item {
+            CalibrationLabCard(
+                calibrationState = calibrationState,
+                isBangla = isBangla,
+                strings = strings,
+                onStartMagCalibration = onStartMagCalibration,
+                onStartGyroZeroing = onStartGyroZeroing,
+                onSetSplOffset = onSetSplOffset,
+                onResetCalibration = onResetCalibration
+            )
         }
 
         // 2. Geomagnetic Field & WMM Comparison

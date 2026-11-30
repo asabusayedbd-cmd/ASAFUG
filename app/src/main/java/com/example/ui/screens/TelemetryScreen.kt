@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,8 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -43,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
+import com.example.data.telemetry.BlackBoxState
 import com.example.i18n.UiStrings
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.OscilloscopeGraph
@@ -50,9 +55,11 @@ import com.example.ui.components.StatChip
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricAmber
+import com.example.ui.theme.LaserCrimson
 import com.example.ui.theme.NeonEmerald
 import com.example.ui.theme.PlasmaMagenta
 import com.example.ui.theme.SurfaceDark
+import com.example.ui.theme.SurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -64,7 +71,12 @@ fun TelemetryScreen(
     telemetryStream: List<FloatArray>,
     environmentalData: EnvironmentalData,
     kinematics: KinematicsData,
+    blackBoxState: BlackBoxState,
     strings: UiStrings,
+    onToggleBlackBox: () -> Unit,
+    onClearBlackBox: () -> Unit,
+    onGetSealedCsv: () -> String,
+    onGetGpx: () -> String,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -257,6 +269,103 @@ fun TelemetryScreen(
                         color = PlasmaMagenta,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // Tamper-Evident Multi-Sensor Black-Box Recorder (SHA-256 + GPX/CSV Share)
+        item {
+            FuturisticCard(
+                title = strings.blackBoxTitle,
+                badgeText = if (blackBoxState.isRecording) "REC ${blackBoxState.durationSec}s" else "${blackBoxState.frameCount} FRAMES",
+                badgeColor = if (blackBoxState.isRecording) LaserCrimson else CyberCyan,
+                borderColor = if (blackBoxState.isRecording) LaserCrimson else BorderSubtle
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onToggleBlackBox,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (blackBoxState.isRecording) LaserCrimson.copy(alpha = 0.25f) else NeonEmerald.copy(alpha = 0.2f),
+                            contentColor = if (blackBoxState.isRecording) LaserCrimson else NeonEmerald
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).testTag("blackbox_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (blackBoxState.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (blackBoxState.isRecording) strings.blackBoxStopBtn else strings.blackBoxStartBtn,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Button(
+                        onClick = onClearBlackBox,
+                        colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = ElectricAmber),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("blackbox_clear_btn")
+                    ) {
+                        Text(strings.blackBoxClearBtn, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                if (blackBoxState.sha256Seal.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "SHA-256: ${blackBoxState.sha256Seal.take(32)}…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NeonEmerald
+                    )
+                }
+
+                if (blackBoxState.frameCount > 0) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val payload = onGetSealedCsv()
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "OmniSense Black-Box Sealed CSV")
+                                    putExtra(Intent.EXTRA_TEXT, payload)
+                                }
+                                context.startActivity(Intent.createChooser(intent, strings.shareSealedCsvBtn))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.2f), contentColor = CyberCyan),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).testTag("share_sealed_csv_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.shareSealedCsvBtn, style = MaterialTheme.typography.labelSmall)
+                        }
+
+                        Button(
+                            onClick = {
+                                val gpx = onGetGpx()
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/gpx+xml"
+                                    putExtra(Intent.EXTRA_SUBJECT, "OmniSense Black-Box GPX Track")
+                                    putExtra(Intent.EXTRA_TEXT, gpx)
+                                }
+                                context.startActivity(Intent.createChooser(intent, strings.shareGpxBtn))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = ElectricAmber),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).testTag("share_gpx_btn")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.shareGpxBtn, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
         }

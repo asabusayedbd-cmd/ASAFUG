@@ -10,11 +10,13 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.os.BatteryManager
+import com.example.data.calibration.CalibrationManager
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.HardwareSensorInfo
 import com.example.data.model.KinematicsData
 import com.example.data.model.RunningStats
 import com.example.data.model.WeatherTrend
+import com.example.data.physics.AdvancedSignalMath
 import com.example.data.physics.PhysicsCalculator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,8 +29,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
 
@@ -37,6 +41,8 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
     private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val batteryManager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
     private val audioMeter = AudioAcousticMeter(context)
+    val calibrationManager = CalibrationManager(context)
+    val calibrationState = calibrationManager.state
 
     private val _environmentalData = MutableStateFlow(EnvironmentalData())
     val environmentalData: StateFlow<EnvironmentalData> = _environmentalData.asStateFlow()
@@ -90,9 +96,13 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
     private var lastPressureUpdateTime: Long = 0L
     private var initialStepCount: Int = -1
 
-    // High-precision vibration FFT ring buffer & timestamps
+    // High-precision vibration FFT ring buffer & STA/LTA seismic envelope
     private val vibAccSamples = ArrayDeque<Float>(64)
     private var vibWindowStartNs: Long = 0L
+    private var staEnvelope: Float = 0.02f
+    private var ltaEnvelope: Float = 0.02f
+    private var pdrPosX: Float = 0f
+    private var pdrPosY: Float = 0f
 
     private var hubScope: CoroutineScope? = null
     private var tickerJob: Job? = null
@@ -209,11 +219,15 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
     fun resetTripSpeedStats() {
         maxSpeedMps = 0f
         tripDistanceMeters = 0f
+        pdrPosX = 0f
+        pdrPosY = 0f
         speedStats.clear()
         _kinematicsData.value = _kinematicsData.value.copy(
             maxSpeedMps = 0f,
             avgSpeedMps = 0f,
-            totalDistanceMeters = 0f
+            totalDistanceMeters = 0f,
+            localPosXMeters = 0f,
+            localPosYMeters = 0f
         )
     }
 
@@ -253,6 +267,14 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
             satellitesUsed = used,
             avgCn0DbHz = avgCn0DbHz,
             gnssConstellations = constellations
+        )
+    }
+
+    fun updateGnssMeasurements(l5Count: Int, multipathCount: Int, clockBiasUncNs: Double) {
+        _kinematicsData.value = _kinematicsData.value.copy(
+            l5SatelliteCount = l5Count,
+            multipathCount = multipathCount,
+            gnssClockBiasUncertaintyNs = clockBiasUncNs
         )
     }
 
@@ -317,15 +339,16 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 _environmentalData.value = env.copy(micPermissionGranted = false)
                 return@start
             }
-            if (sample.decibelsSpl > 0f) {
-                soundStats.add(sample.decibelsSpl)
+            val calibratedSpl = (sample.decibelsSpl + calibrationManager.state.value.splOffsetDb).coerceIn(10f, 130f)
+            if (calibratedSpl > 0f) {
+                soundStats.add(calibratedSpl)
             }
             val wavelength = PhysicsCalculator.calculateAcousticWavelength(
                 sample.dominantFreqHz,
                 if (env.hasThermometer) env.ambientTempCelsius else env.batteryTempCelsius.coerceIn(10f, 40f)
             )
             _environmentalData.value = env.copy(
-                soundLevelDb = sample.decibelsSpl,
+                soundLevelDb = calibratedSpl,
                 soundDbfs = sample.dbfs,
                 soundStats = soundStats.getSnapshot(),
                 dominantFreqHz = sample.dominantFreqHz,
@@ -441,25 +464,36 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     (measuredG.toDouble() - currentKin.theoreticalGravityMps2) * 100_000.0
                 } else 0.0
 
-                // 64-sample Accelerometer FFT for Mechanical Vibration Hz & RPM
+                // STA/LTA Seismic Trigger envelope
+                val dynamicAcc = abs(totalMag - 9.80665f)
+                staEnvelope = 0.15f * dynamicAcc + 0.85f * staEnvelope
+                ltaEnvelope = 0.01f * dynamicAcc + 0.99f * ltaEnvelope
+                val staLta = AdvancedSignalMath.computeStaLtaRatio(staEnvelope, ltaEnvelope)
+                val seismicTriggered = staLta >= 3.2f && pgaG > 0.008f
+
+                // 64-sample Accelerometer FFT for Mechanical Vibration Harmonics (1x, 2x, 3x) & RPM
                 if (vibAccSamples.isEmpty()) vibWindowStartNs = currentTime
                 if (vibAccSamples.size >= 64) vibAccSamples.removeFirst()
                 vibAccSamples.addLast(totalMag)
 
                 var vibRms = currentKin.vibrationRmsMps2
                 var vibHz = currentKin.vibrationPeakHz
+                var vibH2 = currentKin.vibSecondHarmonicHz
+                var vibH3 = currentKin.vibThirdHarmonicHz
                 var vibRpm = currentKin.vibrationRpm
                 if (vibAccSamples.size == 64 && currentTime > vibWindowStartNs) {
                     val elapsedSec = (currentTime - vibWindowStartNs) / 1e9f
                     if (elapsedSec > 0.1f) {
                         val sampleRateHz = 63f / elapsedSec
-                        val (rms, peakHz) = PhysicsCalculator.computeVibrationSpectrum(
+                        val harmonics = AdvancedSignalMath.computeVibrationHarmonics(
                             vibAccSamples.toFloatArray(),
                             sampleRateHz
                         )
-                        vibRms = rms
-                        vibHz = peakHz
-                        vibRpm = peakHz * 60f
+                        vibRms = harmonics.rmsMps2
+                        vibHz = harmonics.fundamentalHz
+                        vibH2 = harmonics.secondHarmonicHz
+                        vibH3 = harmonics.thirdHarmonicHz
+                        vibRpm = harmonics.estimatedRpm
                     }
                     vibWindowStartNs = currentTime
                     // Keep sliding 32 samples overlap
@@ -481,7 +515,11 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     modifiedMercalliIntensity = mmi,
                     vibrationRmsMps2 = vibRms,
                     vibrationPeakHz = vibHz,
-                    vibrationRpm = vibRpm
+                    vibSecondHarmonicHz = vibH2,
+                    vibThirdHarmonicHz = vibH3,
+                    vibrationRpm = vibRpm,
+                    staLtaRatio = staLta,
+                    seismicTriggerActive = seismicTriggered
                 )
             }
 
@@ -500,6 +538,14 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     currentPdrSpeedMps = currentStrideMeters
                 }
                 lastStepTimestampMs = now
+
+                val headingRad = Math.toRadians(_kinematicsData.value.azimuthYawDeg.toDouble())
+                pdrPosX += (currentStrideMeters * sin(headingRad)).toFloat()
+                pdrPosY += (currentStrideMeters * cos(headingRad)).toFloat()
+                _kinematicsData.value = _kinematicsData.value.copy(
+                    localPosXMeters = pdrPosX,
+                    localPosYMeters = pdrPosY
+                )
             }
 
             Sensor.TYPE_GRAVITY -> {
@@ -532,9 +578,11 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
             }
 
             Sensor.TYPE_GYROSCOPE -> {
-                val gx = event.values[0]
-                val gy = event.values[1]
-                val gz = event.values[2]
+                val rawGx = event.values[0]
+                val rawGy = event.values[1]
+                val rawGz = event.values[2]
+                calibrationManager.recordGyroSample(rawGx, rawGy, rawGz, _kinematicsData.value.linearAccMag)
+                val (gx, gy, gz) = calibrationManager.applyGyroBias(rawGx, rawGy, rawGz)
                 val mag = sqrt(gx * gx + gy * gy + gz * gz)
                 _kinematicsData.value = _kinematicsData.value.copy(
                     gyroX = gx,
@@ -591,9 +639,11 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
             }
 
             Sensor.TYPE_MAGNETIC_FIELD -> {
-                val mx = event.values[0]
-                val my = event.values[1]
-                val mz = event.values[2]
+                val rawMx = event.values[0]
+                val rawMy = event.values[1]
+                val rawMz = event.values[2]
+                calibrationManager.recordMagSample(rawMx, rawMy, rawMz)
+                val (mx, my, mz) = calibrationManager.applyMagCalibration(rawMx, rawMy, rawMz)
                 val totalB = sqrt(mx * mx + my * my + mz * mz)
                 magStats.add(totalB)
 

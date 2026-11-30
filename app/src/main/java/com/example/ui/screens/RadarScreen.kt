@@ -49,16 +49,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.bluetooth.BleScannerHub
+import com.example.data.bluetooth.GattProbeReading
 import com.example.data.model.BleDevicePhysics
 import com.example.data.model.DeviceCategory
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
 import com.example.data.model.RfEnvironmentConfig
+import com.example.data.spectrum.HeatmapLayer
+import com.example.data.spectrum.SpatialHeatmapState
+import com.example.data.spectrum.WifiAwareMeshState
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
+import com.example.ui.components.BleGattProbeCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.RadarScopeView
+import com.example.ui.components.SpatialHeatmapView
 import com.example.ui.components.StatChip
+import com.example.ui.components.WifiAwareMeshCard
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricAmber
@@ -88,17 +95,27 @@ fun RadarScreen(
     hasBluetoothPermission: Boolean,
     kinematics: KinematicsData,
     environmentalData: EnvironmentalData,
+    heatmapState: SpatialHeatmapState,
+    meshState: WifiAwareMeshState,
+    gattReading: GattProbeReading,
     strings: UiStrings,
     language: AppLanguage,
     onRequestBluetoothPermission: () -> Unit,
     onRequestEnableBluetooth: () -> Unit,
     onRefreshSpectrum: () -> Unit,
     onTareMagnetic: () -> Unit,
+    onClearHeatmap: () -> Unit,
+    onExportHeatmapGeoJson: () -> Unit,
+    onStartWifiMesh: () -> Unit,
+    onProbeBleGatt: (String, String) -> Unit,
+    onDisconnectBleGatt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
     var activeFilter by remember { mutableStateOf(SpectrumFilter.ALL) }
     var selectedDeviceAddress by remember { mutableStateOf<String?>(null) }
+    var isHeatmapMode by remember { mutableStateOf(false) }
+    var activeHeatmapLayer by remember { mutableStateOf(HeatmapLayer.MAGNETIC_DELTA) }
 
     val filteredDevices = remember(devices, activeFilter) {
         when (activeFilter) {
@@ -241,7 +258,7 @@ fun RadarScreen(
             }
         }
 
-        // Radar Scope Canvas View
+        // Radar Scope Canvas / 2D Spatial Heatmap Card
         item {
             FuturisticCard(
                 title = strings.polarScopeTitle,
@@ -249,54 +266,146 @@ fun RadarScreen(
                 badgeColor = CyberCyan,
                 borderColor = BorderSubtle
             ) {
-                RadarScopeView(
-                    devices = filteredDevices,
-                    maxRangeMeters = rfConfig.radarMaxRangeMeters,
-                    phoneHeadingDeg = kinematics.azimuthYawDeg,
-                    selectedDevice = selectedDevice,
-                    onDeviceSelected = { selectedDeviceAddress = it.address },
-                    isBangla = isBangla,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Explore, contentDescription = null, tint = TextMuted, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.bearingEstimatorNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
+                    FilterChip(
+                        selected = !isHeatmapMode,
+                        onClick = { isHeatmapMode = false },
+                        label = { Text(strings.scopeModeRadarBtn, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = CyberCyan.copy(alpha = 0.22f),
+                            selectedLabelColor = CyberCyan
+                        ),
+                        modifier = Modifier.weight(1f).testTag("mode_radar_chip")
+                    )
+                    FilterChip(
+                        selected = isHeatmapMode,
+                        onClick = { isHeatmapMode = true },
+                        label = { Text(strings.scopeModeHeatmapBtn, style = MaterialTheme.typography.labelSmall) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = NeonEmerald.copy(alpha = 0.22f),
+                            selectedLabelColor = NeonEmerald
+                        ),
+                        modifier = Modifier.weight(1f).testTag("mode_heatmap_chip")
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(strings.rangeLabel, style = MaterialTheme.typography.labelSmall, color = TextMuted)
-                    listOf(10f, 20f, 50f, 150f).forEach { range ->
-                        val isSelected = rfConfig.radarMaxRangeMeters == range
-                        val suffix = if (isBangla) "মি" else "m"
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { scannerHub.setRadarMaxRange(range) },
-                            label = { Text("${range.toInt()}$suffix", style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = CyberCyan.copy(alpha = 0.2f),
-                                selectedLabelColor = CyberCyan
-                            ),
-                            modifier = Modifier.testTag("range_chip_${range.toInt()}m")
+                if (!isHeatmapMode) {
+                    RadarScopeView(
+                        devices = filteredDevices,
+                        maxRangeMeters = rfConfig.radarMaxRangeMeters,
+                        phoneHeadingDeg = kinematics.azimuthYawDeg,
+                        selectedDevice = selectedDevice,
+                        onDeviceSelected = { selectedDeviceAddress = it.address },
+                        isBangla = isBangla,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Explore, contentDescription = null, tint = TextMuted, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.bearingEstimatorNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextMuted
                         )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.rangeLabel, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        listOf(10f, 20f, 50f, 150f).forEach { range ->
+                            val isSelected = rfConfig.radarMaxRangeMeters == range
+                            val suffix = if (isBangla) "মি" else "m"
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { scannerHub.setRadarMaxRange(range) },
+                                label = { Text("${range.toInt()}$suffix", style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = CyberCyan.copy(alpha = 0.2f),
+                                    selectedLabelColor = CyberCyan
+                                ),
+                                modifier = Modifier.testTag("range_chip_${range.toInt()}m")
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        HeatmapLayer.entries.forEach { layer ->
+                            FilterChip(
+                                selected = activeHeatmapLayer == layer,
+                                onClick = { activeHeatmapLayer = layer },
+                                label = {
+                                    Text(
+                                        text = if (isBangla) layer.labelBn else layer.labelEn,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ElectricAmber.copy(alpha = 0.22f),
+                                    selectedLabelColor = ElectricAmber
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SpatialHeatmapView(
+                        heatmapState = heatmapState,
+                        activeLayer = activeHeatmapLayer,
+                        isBangla = isBangla,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onExportHeatmapGeoJson,
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.2f), contentColor = CyberCyan),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).testTag("export_geojson_btn")
+                        ) {
+                            Text(strings.exportGeoJsonBtn, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Button(
+                            onClick = onClearHeatmap,
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = LaserCrimson),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("clear_heatmap_btn")
+                        ) {
+                            Text(strings.clearHeatmapBtn, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
+        }
+
+        // Wi-Fi Aware P2P Mesh & RTT Card
+        item {
+            WifiAwareMeshCard(
+                meshState = meshState,
+                isBangla = isBangla,
+                strings = strings,
+                onStartMesh = onStartWifiMesh
+            )
         }
 
         // Hidden Ferromagnetic / Electronics Proximity Detector (Differential ΔB vs Tare or WMM)
@@ -488,6 +597,18 @@ fun RadarScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = TextMuted
                         )
+
+                        if (selectedDevice.category == DeviceCategory.BLE) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = { onProbeBleGatt(selectedDevice.address, selectedDevice.name) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald.copy(alpha = 0.2f), contentColor = NeonEmerald),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("probe_gatt_btn")
+                            ) {
+                                Text(strings.gattProbeBtn, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     } else {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
@@ -502,6 +623,16 @@ fun RadarScreen(
                     }
                 }
             }
+        }
+
+        // BLE GATT External Sensor Bridge Reading Card
+        item {
+            BleGattProbeCard(
+                gattReading = gattReading,
+                isBangla = isBangla,
+                strings = strings,
+                onDisconnect = onDisconnectBleGatt
+            )
         }
 
         // RF Environment Calibration Card
