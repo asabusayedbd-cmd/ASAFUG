@@ -224,14 +224,85 @@ fun KinematicsScreen(
                     }
                 } else {
                     if (kinematics.placeName.isNotBlank()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = NeonEmerald, modifier = Modifier.size(20.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.Top, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = NeonEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = kinematics.placeName,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = TextPrimary
+                                    )
+                                    if (kinematics.placeFullAddress.isNotBlank() &&
+                                        kinematics.placeFullAddress != kinematics.placeName
+                                    ) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = kinematics.placeFullAddress,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    if (kinematics.placeSource.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = if (isBangla) {
+                                                "উৎস: ${kinematics.placeSource}"
+                                            } else {
+                                                "Source: ${kinematics.placeSource}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyberCyan
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = onRequestLocationRefresh,
+                                colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = CyberCyan),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("refresh_place_btn")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = strings.refreshGpsBtn, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
                             Text(
-                                text = kinematics.placeName,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary
+                                text = if (isBangla) {
+                                    "সঠিক এলাকার নাম আনতে ইন্টারনেট সংযোগ প্রয়োজন..."
+                                } else {
+                                    "Connect internet to resolve exact street & area name..."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ElectricAmber,
+                                modifier = Modifier.weight(1f)
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = onRequestLocationRefresh,
+                                colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = CyberCyan),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("refresh_place_btn")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = strings.refreshGpsBtn, modifier = Modifier.size(16.dp))
+                            }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                     }

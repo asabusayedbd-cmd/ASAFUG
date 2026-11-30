@@ -179,6 +179,10 @@ fun OmniSenseApp(
         spectrumHub.updatePathLossExponent(rfConfig.pathLossExponent)
     }
 
+    LaunchedEffect(currentLanguage) {
+        locationHub.setPreferredLanguage(currentLanguage == AppLanguage.BANGLA)
+    }
+
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {

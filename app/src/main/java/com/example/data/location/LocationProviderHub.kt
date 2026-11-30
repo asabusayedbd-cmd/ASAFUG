@@ -3,12 +3,14 @@ package com.example.data.location
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.location.Address
 import android.location.Geocoder
 import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -26,7 +28,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 class LocationProviderHub(
     private val context: Context,
@@ -36,6 +43,13 @@ class LocationProviderHub(
         LocationServices.getFusedLocationProviderClient(context)
     private val locationManager =
         context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .build()
 
     private val _hasPermission = MutableStateFlow(false)
     val hasPermission: StateFlow<Boolean> = _hasPermission.asStateFlow()
@@ -43,11 +57,21 @@ class LocationProviderHub(
     private var locationCallback: LocationCallback? = null
     private var nativeListener: LocationListener? = null
     private var gnssCallback: GnssStatus.Callback? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var hubScope: CoroutineScope? = null
 
     private var lastGeocodedLat = 0.0
     private var lastGeocodedLon = 0.0
+    private var lastGeocodeAttemptMs = 0L
+    private var preferBangla = true
+
+    private var lastLocation: Location? = null
+    private var lastProviderLabel: String = "GPS"
+
     private var cachedPlaceName = ""
+    private var cachedFullAddress = ""
+    private var cachedPlaceSource = ""
+    private var cachedIsOnline = false
 
     fun checkPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(
@@ -61,6 +85,16 @@ class LocationProviderHub(
         val granted = fine || coarse
         _hasPermission.value = granted
         return granted
+    }
+
+    fun setPreferredLanguage(bangla: Boolean) {
+        if (preferBangla == bangla) return
+        preferBangla = bangla
+        val loc = lastLocation ?: return
+        if (isNetworkAvailable()) {
+            lastGeocodeAttemptMs = 0L
+            resolvePlaceName(loc, lastProviderLabel, forceOnline = true)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -166,9 +200,27 @@ class LocationProviderHub(
                 locationManager?.registerGnssStatusCallback(gCallback, Handler(Looper.getMainLooper()))
             }
         } catch (_: Exception) {}
+
+        // 4. Listen for internet restoration so offline GPS fixes automatically resolve to street names
+        try {
+            val netCb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val loc = lastLocation ?: return
+                    if (!cachedIsOnline || cachedPlaceName.isBlank()) {
+                        lastGeocodeAttemptMs = 0L
+                        resolvePlaceName(loc, lastProviderLabel, forceOnline = true)
+                    }
+                }
+            }
+            networkCallback = netCb
+            connectivityManager?.registerDefaultNetworkCallback(netCb)
+        } catch (_: Exception) {}
     }
 
     private fun handleLocationUpdate(loc: Location, providerLabel: String) {
+        lastLocation = loc
+        lastProviderLabel = providerLabel
+
         val accuracy = if (loc.hasAccuracy()) loc.accuracy else 25f
         val alt = if (loc.hasAltitude()) loc.altitude else 0.0
         val speed = if (loc.hasSpeed()) loc.speed else 0f
@@ -180,69 +232,162 @@ class LocationProviderHub(
             speed = speed,
             accuracy = accuracy,
             provider = providerLabel,
-            placeName = cachedPlaceName
+            placeName = cachedPlaceName,
+            placeFullAddress = cachedFullAddress,
+            placeSource = cachedPlaceSource,
+            isOnlineGeocoded = cachedIsOnline
         )
 
-        // Reverse geocode if moved > ~100 meters or no cached place yet
-        val dLat = kotlin.math.abs(loc.latitude - lastGeocodedLat)
-        val dLon = kotlin.math.abs(loc.longitude - lastGeocodedLon)
-        if (cachedPlaceName.isBlank() || dLat > 0.001 || dLon > 0.001) {
+        val distMovedM = if (lastGeocodedLat != 0.0 || lastGeocodedLon != 0.0) {
+            val res = FloatArray(1)
+            Location.distanceBetween(lastGeocodedLat, lastGeocodedLon, loc.latitude, loc.longitude, res)
+            res[0]
+        } else {
+            Float.MAX_VALUE
+        }
+
+        val now = System.currentTimeMillis()
+        val hasInternet = isNetworkAvailable()
+        val shouldRetryOnline = hasInternet && !cachedIsOnline && (now - lastGeocodeAttemptMs > 5000L)
+        val movedSignificantly = distMovedM > 25f && (now - lastGeocodeAttemptMs > 4000L)
+
+        if (cachedPlaceName.isBlank() && (now - lastGeocodeAttemptMs > 4000L) || shouldRetryOnline || movedSignificantly) {
             lastGeocodedLat = loc.latitude
             lastGeocodedLon = loc.longitude
-            resolvePlaceName(loc.latitude, loc.longitude, alt, speed, accuracy, providerLabel)
+            lastGeocodeAttemptMs = now
+            resolvePlaceName(loc, providerLabel, forceOnline = hasInternet)
         }
     }
 
-    private fun resolvePlaceName(
-        lat: Double,
-        lon: Double,
-        alt: Double,
-        speed: Float,
-        accuracy: Float,
-        provider: String
-    ) {
-        if (!Geocoder.isPresent()) return
-        val geocoder = Geocoder(context, Locale.getDefault())
+    private fun isNetworkAvailable(): Boolean {
+        val cm = connectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            try {
-                geocoder.getFromLocation(lat, lon, 1) { addresses ->
-                    val name = formatAddress(addresses)
-                    if (name.isNotBlank()) {
-                        cachedPlaceName = name
-                        sensorHub.updateGeodeticPosition(lat, lon, alt, speed, accuracy, provider, name)
-                    }
+    private fun resolvePlaceName(
+        loc: Location,
+        providerLabel: String,
+        forceOnline: Boolean
+    ) {
+        val scope = hubScope ?: return
+        val lat = loc.latitude
+        val lon = loc.longitude
+
+        scope.launch(Dispatchers.IO) {
+            // 1. Try Android native Geocoder first (fast if Google/system backend is available)
+            val androidPlace = queryAndroidGeocoder(lat, lon)
+            if (androidPlace != null && !cachedIsOnline) {
+                applyResolvedPlace(androidPlace, providerLabel, isOnline = true)
+            }
+
+            // 2. If internet is available, query OpenStreetMap Nominatim (zoom=18 street/building level)
+            if (forceOnline || isNetworkAvailable()) {
+                val osmPlace = queryNominatimReverse(lat, lon)
+                if (osmPlace != null) {
+                    applyResolvedPlace(osmPlace, providerLabel, isOnline = true)
+                    return@launch
                 }
-            } catch (_: Exception) {}
-        } else {
-            hubScope?.launch(Dispatchers.IO) {
-                try {
-                    @Suppress("DEPRECATION")
-                    val addresses = geocoder.getFromLocation(lat, lon, 1)
-                    val name = formatAddress(addresses)
-                    if (name.isNotBlank()) {
-                        cachedPlaceName = name
-                        sensorHub.updateGeodeticPosition(lat, lon, alt, speed, accuracy, provider, name)
-                    }
-                } catch (_: Exception) {}
+            }
+
+            // 3. Ensure Android Geocoder result applies if OSM failed/offline
+            if (androidPlace != null) {
+                applyResolvedPlace(androidPlace, providerLabel, isOnline = isNetworkAvailable())
             }
         }
     }
 
-    private fun formatAddress(addresses: List<Address>?): String {
-        val addr = addresses?.firstOrNull() ?: return ""
-        val parts = listOfNotNull(
-            addr.subLocality?.takeIf { it.isNotBlank() },
-            addr.locality?.takeIf { it.isNotBlank() },
-            addr.subAdminArea?.takeIf { it.isNotBlank() && it != addr.locality },
-            addr.adminArea?.takeIf { it.isNotBlank() },
-            addr.countryName?.takeIf { it.isNotBlank() }
-        ).distinct()
-        return parts.take(3).joinToString(", ")
+    private fun applyResolvedPlace(
+        resolved: ResolvedPlace,
+        providerFallback: String,
+        isOnline: Boolean
+    ) {
+        cachedPlaceName = resolved.primaryTitle
+        cachedFullAddress = resolved.fullAddress
+        cachedPlaceSource = resolved.source
+        cachedIsOnline = isOnline
+
+        val latest = lastLocation ?: return
+        val acc = if (latest.hasAccuracy()) latest.accuracy else 25f
+        val alt = if (latest.hasAltitude()) latest.altitude else 0.0
+        val spd = if (latest.hasSpeed()) latest.speed else 0f
+
+        sensorHub.updateGeodeticPosition(
+            lat = latest.latitude,
+            lon = latest.longitude,
+            alt = alt,
+            speed = spd,
+            accuracy = acc,
+            provider = lastProviderLabel.ifBlank { providerFallback },
+            placeName = resolved.primaryTitle,
+            placeFullAddress = resolved.fullAddress,
+            placeSource = resolved.source,
+            isOnlineGeocoded = isOnline
+        )
+    }
+
+    private suspend fun queryAndroidGeocoder(lat: Double, lon: Double): ResolvedPlace? {
+        if (!Geocoder.isPresent()) return null
+        val locale = if (preferBangla) Locale.forLanguageTag("bn-BD") else Locale.ENGLISH
+        val geocoder = Geocoder(context, locale)
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    try {
+                        geocoder.getFromLocation(lat, lon, 1) { addresses ->
+                            val formatted = addresses.firstOrNull()?.let {
+                                ReverseGeocodeFormatter.formatAndroidAddress(it)
+                            }
+                            if (cont.isActive) cont.resume(formatted)
+                        }
+                    } catch (_: Exception) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val addresses = geocoder.getFromLocation(lat, lon, 1)
+                addresses?.firstOrNull()?.let { ReverseGeocodeFormatter.formatAndroidAddress(it) }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun queryNominatimReverse(lat: Double, lon: Double): ResolvedPlace? {
+        return try {
+            val langHeader = if (preferBangla) "bn,en" else "en,bn"
+            val url = String.format(
+                Locale.US,
+                "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.6f&lon=%.6f&zoom=18&addressdetails=1&accept-language=%s",
+                lat,
+                lon,
+                langHeader
+            )
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "OmniSense-Android/1.0")
+                .header("Accept", "application/json")
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body?.string() ?: return null
+                ReverseGeocodeFormatter.parseNominatimJson(body)
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun refresh(scope: CoroutineScope) {
         cachedPlaceName = ""
+        cachedFullAddress = ""
+        cachedPlaceSource = ""
+        cachedIsOnline = false
+        lastGeocodeAttemptMs = 0L
         start(scope)
     }
 
@@ -265,5 +410,11 @@ class LocationProviderHub(
             } catch (_: Exception) {}
         }
         gnssCallback = null
+        networkCallback?.let {
+            try {
+                connectivityManager?.unregisterNetworkCallback(it)
+            } catch (_: Exception) {}
+        }
+        networkCallback = null
     }
 }

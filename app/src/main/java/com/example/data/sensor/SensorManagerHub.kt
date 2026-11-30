@@ -750,7 +750,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
         speed: Float,
         accuracy: Float,
         provider: String,
-        placeName: String
+        placeName: String,
+        placeFullAddress: String = "",
+        placeSource: String = "",
+        isOnlineGeocoded: Boolean = false
     ) {
         val theoreticalG = PhysicsCalculator.calculateTheoreticalGravity(lat, alt)
         val earthTangential = PhysicsCalculator.calculateEarthTangentialSpeed(lat)
@@ -793,6 +796,9 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
         _kinematicsData.value = currentKin.copy(
             hasGpsFix = true,
             placeName = placeName.ifBlank { currentKin.placeName },
+            placeFullAddress = placeFullAddress.ifBlank { currentKin.placeFullAddress },
+            placeSource = placeSource.ifBlank { currentKin.placeSource },
+            isOnlineGeocoded = isOnlineGeocoded || currentKin.isOnlineGeocoded,
             locationProvider = provider,
             gpsAccuracyMeters = accuracy,
             latitude = lat,

@@ -75,6 +75,9 @@ data class KinematicsData(
     // Real Geolocation, GNSS Satellites & Place
     val hasGpsFix: Boolean = false,
     val placeName: String = "",
+    val placeFullAddress: String = "",
+    val placeSource: String = "",
+    val isOnlineGeocoded: Boolean = false,
     val locationProvider: String = "",
     val gpsAccuracyMeters: Float = 0f,
     val latitude: Double = 0.0,
