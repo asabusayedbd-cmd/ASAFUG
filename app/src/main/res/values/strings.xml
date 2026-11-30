@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">OmniSense</string>
+    <string name="radar_tab">RF Radar</string>
+    <string name="environment_tab">Environment</string>
+    <string name="inertial_tab">Kinematics</string>
+    <string name="physics_lab_tab">Physics Lab</string>
+    <string name="telemetry_tab">Telemetry</string>
+</resources>

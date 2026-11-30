@@ -1,11 +1,21 @@
-<div align="center">
+# OmniSense — Android Physics & Spectrum Instrumentation Lab
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+OmniSense is a deterministic Android sensor, speed, kinematics, and multi-protocol nearby device radar application built with Jetpack Compose and real hardware APIs.
 
-  <h1>Built with AI Studio</h2>
+## Building an APK with GitHub Actions
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+This repository includes a ready-to-run workflow at `.github/workflows/build-apk.yml`.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. Push the repository to GitHub (on `main` or `master`), or open the **Actions** tab and click **Build OmniSense APK** → **Run workflow**.
+2. Wait for the **Build & Package Android APK** job to finish (it runs unit tests and builds the APK).
+3. Download **`OmniSense-Debug-APK`** from the **Artifacts** section at the bottom of the workflow run, unzip it, and install `OmniSense-debug.apk` on your Android device.
 
-</div>
+### Optional: Signed Release APK & GitHub Releases
+
+To also generate a signed `OmniSense-release.apk`, add these repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `RELEASE_KEYSTORE_BASE64`: Base64-encoded `.jks` keystore containing key alias `upload`
+- `STORE_PASSWORD`: Keystore password
+- `KEY_PASSWORD`: Key password for alias `upload`
+
+Pushing a tag such as `v1.0.0` automatically attaches the built `.apk` files to a GitHub Release.
