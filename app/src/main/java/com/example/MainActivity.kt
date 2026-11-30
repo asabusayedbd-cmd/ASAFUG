@@ -66,6 +66,7 @@ import com.example.data.sensor.SensorManagerHub
 import com.example.data.sensor.UltrasonicSonarEngine
 import com.example.data.spectrum.NearbySpectrumHub
 import com.example.data.spectrum.SpatialHeatmapEngine
+import com.example.data.spectrum.TacticalSecurityScanner
 import com.example.data.spectrum.WifiAwareMeshHub
 import com.example.data.telemetry.BlackBoxRecorder
 import com.example.i18n.AppLanguage
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var wifiAwareMeshHub: WifiAwareMeshHub
     private lateinit var bleGattProbeHub: BleGattProbeHub
     private lateinit var blackBoxRecorder: BlackBoxRecorder
+    private lateinit var tacticalScanner: TacticalSecurityScanner
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +117,7 @@ class MainActivity : ComponentActivity() {
         wifiAwareMeshHub = WifiAwareMeshHub(applicationContext)
         bleGattProbeHub = BleGattProbeHub(applicationContext)
         blackBoxRecorder = BlackBoxRecorder()
+        tacticalScanner = TacticalSecurityScanner(applicationContext)
 
         setContent {
             MyApplicationTheme {
@@ -127,7 +130,8 @@ class MainActivity : ComponentActivity() {
                     heatmapEngine = heatmapEngine,
                     wifiAwareMeshHub = wifiAwareMeshHub,
                     bleGattProbeHub = bleGattProbeHub,
-                    blackBoxRecorder = blackBoxRecorder
+                    blackBoxRecorder = blackBoxRecorder,
+                    tacticalScanner = tacticalScanner
                 )
             }
         }
@@ -173,7 +177,8 @@ fun OmniSenseApp(
     heatmapEngine: SpatialHeatmapEngine,
     wifiAwareMeshHub: WifiAwareMeshHub,
     bleGattProbeHub: BleGattProbeHub,
-    blackBoxRecorder: BlackBoxRecorder
+    blackBoxRecorder: BlackBoxRecorder,
+    tacticalScanner: TacticalSecurityScanner
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -206,6 +211,10 @@ fun OmniSenseApp(
             compareBy<com.example.data.model.BleDevicePhysics> { !it.hasSignalMetrics }
                 .thenBy { it.estimatedDistanceMeters }
         )
+    }
+
+    val tacticalThreats = remember(allNearbyDevices) {
+        tacticalScanner.scanTacticalThreats(allNearbyDevices)
     }
 
     LaunchedEffect(kinematicsData.azimuthYawDeg) {
@@ -359,6 +368,7 @@ fun OmniSenseApp(
                     heatmapState = heatmapState,
                     meshState = meshState,
                     gattReading = gattReading,
+                    tacticalThreats = tacticalThreats,
                     strings = strings,
                     language = currentLanguage,
                     onRequestBluetoothPermission = { requestAllSensorPermissions() },

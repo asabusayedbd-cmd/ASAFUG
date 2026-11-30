@@ -55,6 +55,7 @@ import com.example.data.model.DeviceCategory
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
 import com.example.data.model.RfEnvironmentConfig
+import com.example.data.spectrum.ClassifiedThreatItem
 import com.example.data.spectrum.HeatmapLayer
 import com.example.data.spectrum.SpatialHeatmapState
 import com.example.data.spectrum.WifiAwareMeshState
@@ -65,6 +66,7 @@ import com.example.ui.components.FuturisticCard
 import com.example.ui.components.RadarScopeView
 import com.example.ui.components.SpatialHeatmapView
 import com.example.ui.components.StatChip
+import com.example.ui.components.TacticalThreatRadarCard
 import com.example.ui.components.WifiAwareMeshCard
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
@@ -98,6 +100,7 @@ fun RadarScreen(
     heatmapState: SpatialHeatmapState,
     meshState: WifiAwareMeshState,
     gattReading: GattProbeReading,
+    tacticalThreats: List<ClassifiedThreatItem>,
     strings: UiStrings,
     language: AppLanguage,
     onRequestBluetoothPermission: () -> Unit,
@@ -405,6 +408,15 @@ fun RadarScreen(
                 isBangla = isBangla,
                 strings = strings,
                 onStartMesh = onStartWifiMesh
+            )
+        }
+
+        // National Security Camera & Drone Finder Radar Card
+        item {
+            TacticalThreatRadarCard(
+                threats = tacticalThreats,
+                isBangla = isBangla,
+                strings = strings
             )
         }
 
