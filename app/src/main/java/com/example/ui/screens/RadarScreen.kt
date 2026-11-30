@@ -21,9 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
-import androidx.compose.material.icons.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
@@ -93,6 +93,7 @@ fun RadarScreen(
     onRequestBluetoothPermission: () -> Unit,
     onRequestEnableBluetooth: () -> Unit,
     onRefreshSpectrum: () -> Unit,
+    onTareMagnetic: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -298,14 +299,15 @@ fun RadarScreen(
             }
         }
 
-        // Hidden Ferromagnetic / Electronics Proximity Detector (Differential |B - WMM|)
+        // Hidden Ferromagnetic / Electronics Proximity Detector (Differential ΔB vs Tare or WMM)
         if (environmentalData.hasMagnetometer) {
             item {
-                val hasWmm = environmentalData.hasWmmCalibration
-                val deltaB = if (hasWmm) abs(environmentalData.totalMagneticFieldUf - environmentalData.wmmExpectedFieldUt) else 0f
-                val normalized = if (hasWmm) (deltaB / 80f).coerceIn(0f, 1f) else (environmentalData.totalMagneticFieldUf / 100f).coerceIn(0f, 1f)
-                val isAlert = environmentalData.magneticAnomalyDetected
-                val badgeVal = if (hasWmm) {
+                val tareUt = environmentalData.magBaselineTareUt
+                val referenceUt = tareUt ?: if (environmentalData.hasWmmCalibration) environmentalData.wmmExpectedFieldUt else null
+                val deltaB = if (referenceUt != null) abs(environmentalData.totalMagneticFieldUf - referenceUt) else 0f
+                val normalized = if (referenceUt != null) (deltaB / 80f).coerceIn(0f, 1f) else (environmentalData.totalMagneticFieldUf / 100f).coerceIn(0f, 1f)
+                val isAlert = environmentalData.magneticAnomalyDetected || (tareUt != null && deltaB > 25f)
+                val badgeVal = if (referenceUt != null) {
                     String.format(Locale.US, "ΔB %.1f μT", deltaB)
                 } else {
                     String.format(Locale.US, "|B| %.1f μT", environmentalData.totalMagneticFieldUf)
@@ -317,15 +319,32 @@ fun RadarScreen(
                     badgeColor = if (isAlert) LaserCrimson else NeonEmerald,
                     borderColor = if (isAlert) LaserCrimson else BorderSubtle
                 ) {
-                    Text(
-                        text = when {
-                            isAlert -> strings.magneticMetalDetected
-                            !hasWmm -> if (isBangla) "স্বাভাবিক ক্ষেত্র (সঠিক ΔB মাপার জন্য GPS প্রয়োজন)" else "Field Normal (Waiting for GPS for exact WMM ΔB)"
-                            else -> strings.magneticMetalNormal
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isAlert) LaserCrimson else TextSecondary
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = when {
+                                isAlert -> strings.magneticMetalDetected
+                                tareUt != null -> if (isBangla) "বেসলাইন: %.1f μT (ইনডোর শূন্যীকরণ সক্রিয়)".format(tareUt) else "Baseline: %.1f μT (Indoor Tare Active)".format(tareUt)
+                                !environmentalData.hasWmmCalibration -> if (isBangla) "স্বাভাবিক ক্ষেত্র (GPS বা 'শূন্য ΔB' চাপুন)" else "Field Normal (Wait GPS or tap Zero ΔB)"
+                                else -> strings.magneticMetalNormal
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isAlert) LaserCrimson else TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onTareMagnetic,
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = CyberCyan),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.testTag("tare_magnetic_btn")
+                        ) {
+                            Text(strings.zeroDeltaBBtn, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { normalized },
@@ -405,6 +424,13 @@ fun RadarScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
+                            if (selectedDevice.manufacturerOrSpec.isNotBlank()) {
+                                Text(
+                                    text = selectedDevice.manufacturerOrSpec,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyberCyan
+                                )
+                            }
                         }
 
                         Spacer(modifier = Modifier.width(8.dp))
@@ -563,7 +589,7 @@ fun RadarScreen(
                         modifier = Modifier.testTag("scan_toggle_button")
                     ) {
                         Icon(
-                            imageVector = if (isScanning) Icons.Default.BluetoothSearching else Icons.Default.Bluetooth,
+                            imageVector = if (isScanning) Icons.AutoMirrored.Filled.BluetoothSearching else Icons.Default.Bluetooth,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
@@ -616,6 +642,13 @@ fun RadarScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
+                            if (dev.manufacturerOrSpec.isNotBlank()) {
+                                Text(
+                                    text = dev.manufacturerOrSpec,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyberCyan
+                                )
+                            }
                         }
                     }
 

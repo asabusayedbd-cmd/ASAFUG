@@ -76,6 +76,10 @@ data class EnvironmentalData(
     val pressureHpa: Float = 0f,
     val pressureStats: StatsSnapshot = StatsSnapshot(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0),
     val barometricAltitudeMeters: Float = 0f,
+    val hasBaroReference: Boolean = false,
+    val baroReferenceHpa: Float = 0f,
+    val relativeAltitudeDeltaM: Float = 0f,
+    val solvedQnhHpa: Float = 0f,
     val airDensityKgM3: Float = 1.225f,
     val weatherTrend: WeatherTrend = WeatherTrend.STABLE,
 
@@ -96,6 +100,7 @@ data class EnvironmentalData(
     val hasWmmCalibration: Boolean = false,
     val wmmExpectedFieldUt: Float = 0f,
     val magneticDeclinationDeg: Float = 0f,
+    val magBaselineTareUt: Float? = null,
 
     // Proximity
     val proximityCm: Float = 0f,
@@ -116,6 +121,7 @@ data class EnvironmentalData(
 
     // Acoustic / Sound Level + FFT
     val soundLevelDb: Float = 0f,
+    val soundDbfs: Float = -96f,
     val soundStats: StatsSnapshot = StatsSnapshot(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0),
     val dominantFreqHz: Float = 0f,
     val soundWavelengthM: Float = 0f,

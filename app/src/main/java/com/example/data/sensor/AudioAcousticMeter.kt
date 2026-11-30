@@ -18,6 +18,7 @@ import kotlin.math.sqrt
 
 data class AcousticSample(
     val decibelsSpl: Float,
+    val dbfs: Float,
     val dominantFreqHz: Float,
     val permissionGranted: Boolean
 )
@@ -29,7 +30,7 @@ class AudioAcousticMeter(private val context: Context) {
     private val sampleRate = 44100
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
-    private val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat).coerceAtLeast(2048)
+    private val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat).coerceAtLeast(4096)
 
     fun hasPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -43,7 +44,7 @@ class AudioAcousticMeter(private val context: Context) {
         if (recordingJob?.isActive == true) return
 
         if (!hasPermission()) {
-            onUpdate(AcousticSample(0f, 0f, permissionGranted = false))
+            onUpdate(AcousticSample(0f, -96f, 0f, permissionGranted = false))
             return
         }
 
@@ -59,14 +60,14 @@ class AudioAcousticMeter(private val context: Context) {
             if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                 audioRecord?.release()
                 audioRecord = null
-                onUpdate(AcousticSample(0f, 0f, permissionGranted = true))
+                onUpdate(AcousticSample(0f, -96f, 0f, permissionGranted = true))
                 return
             }
 
             audioRecord?.startRecording()
 
             recordingJob = scope.launch(Dispatchers.IO) {
-                val buffer = ShortArray(bufferSize)
+                val buffer = ShortArray(2048)
                 while (isActive && audioRecord?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     val readCount = audioRecord?.read(buffer, 0, buffer.size) ?: 0
                     if (readCount > 0) {
@@ -76,12 +77,13 @@ class AudioAcousticMeter(private val context: Context) {
                         }
                         val rms = sqrt(sumSq / readCount)
                         val decibels = PhysicsCalculator.calculateDecibels(rms, referencePressure = 3.0)
-                        val dominantFreq = if (readCount >= 1024 && rms > 12.0) {
+                        val dbfs = PhysicsCalculator.calculateDbfs(rms)
+                        val dominantFreq = if (readCount >= 1024 && rms > 10.0) {
                             PhysicsCalculator.computeFftDominantFrequencyHz(buffer, readCount, sampleRate)
                         } else {
                             0f
                         }
-                        onUpdate(AcousticSample(decibels, dominantFreq, permissionGranted = true))
+                        onUpdate(AcousticSample(decibels, dbfs, dominantFreq, permissionGranted = true))
                     }
                     delay(80)
                 }

@@ -5,10 +5,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Address
 import android.location.Geocoder
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.example.data.sensor.SensorManagerHub
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -39,6 +42,7 @@ class LocationProviderHub(
 
     private var locationCallback: LocationCallback? = null
     private var nativeListener: LocationListener? = null
+    private var gnssCallback: GnssStatus.Callback? = null
     private var hubScope: CoroutineScope? = null
 
     private var lastGeocodedLat = 0.0
@@ -111,6 +115,55 @@ class LocationProviderHub(
                     listener,
                     context.mainLooper
                 )
+            }
+        } catch (_: Exception) {}
+
+        // 3. Register real GNSS Satellite Constellation & Carrier-to-Noise Status Callback
+        try {
+            val gCallback = object : GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(status: GnssStatus) {
+                    val count = status.satelliteCount
+                    var used = 0
+                    var cn0Sum = 0f
+                    var gps = 0
+                    var gal = 0
+                    var glo = 0
+                    var bds = 0
+                    var other = 0
+
+                    for (i in 0 until count) {
+                        if (status.usedInFix(i)) used++
+                        cn0Sum += status.getCn0DbHz(i)
+                        when (status.getConstellationType(i)) {
+                            GnssStatus.CONSTELLATION_GPS -> gps++
+                            GnssStatus.CONSTELLATION_GALILEO -> gal++
+                            GnssStatus.CONSTELLATION_GLONASS -> glo++
+                            GnssStatus.CONSTELLATION_BEIDOU -> bds++
+                            else -> other++
+                        }
+                    }
+                    val avgCn0 = if (count > 0) cn0Sum / count else 0f
+                    val parts = buildList {
+                        if (gps > 0) add("GPS:$gps")
+                        if (gal > 0) add("GAL:$gal")
+                        if (glo > 0) add("GLO:$glo")
+                        if (bds > 0) add("BDS:$bds")
+                        if (other > 0) add("OTH:$other")
+                    }
+                    sensorHub.updateGnssStatus(
+                        inView = count,
+                        used = used,
+                        avgCn0DbHz = avgCn0,
+                        constellations = parts.joinToString(" ")
+                    )
+                }
+            }
+            gnssCallback = gCallback
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                locationManager?.registerGnssStatusCallback(context.mainExecutor, gCallback)
+            } else {
+                @Suppress("DEPRECATION")
+                locationManager?.registerGnssStatusCallback(gCallback, Handler(Looper.getMainLooper()))
             }
         } catch (_: Exception) {}
     }
@@ -206,5 +259,11 @@ class LocationProviderHub(
             } catch (_: Exception) {}
         }
         nativeListener = null
+        gnssCallback?.let {
+            try {
+                locationManager?.unregisterGnssStatusCallback(it)
+            } catch (_: Exception) {}
+        }
+        gnssCallback = null
     }
 }

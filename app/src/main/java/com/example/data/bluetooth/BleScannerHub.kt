@@ -226,6 +226,7 @@ class BleScannerHub(private val context: Context) {
                                     address = device.address,
                                     name = devName,
                                     transportType = "CLASSIC",
+                                    manufacturerOrSpec = "Bluetooth BR/EDR",
                                     rawRssi = rssi,
                                     txPower = _rfConfig.value.referenceTxPower
                                 )
@@ -274,10 +275,20 @@ class BleScannerHub(private val context: Context) {
             _rfConfig.value.referenceTxPower
         }
 
+        val mfgSpec = try {
+            val msd = result.scanRecord?.manufacturerSpecificData
+            if (msd != null && msd.size() > 0) {
+                PhysicsCalculator.identifyBleCompany(msd.keyAt(0)) ?: ""
+            } else ""
+        } catch (_: Exception) {
+            ""
+        }
+
         updateDevice(
             address = address,
             name = name,
             transportType = "BLE",
+            manufacturerOrSpec = mfgSpec,
             rawRssi = rawRssi,
             txPower = txPower
         )
@@ -287,6 +298,7 @@ class BleScannerHub(private val context: Context) {
         address: String,
         name: String,
         transportType: String,
+        manufacturerOrSpec: String,
         rawRssi: Int,
         txPower: Int
     ) {
@@ -359,6 +371,7 @@ class BleScannerHub(private val context: Context) {
             category = if (transportType == "CLASSIC") DeviceCategory.CLASSIC_BT else DeviceCategory.BLE,
             frequencyMhz = 2440f,
             channelInfo = "2.44 GHz ISM",
+            manufacturerOrSpec = manufacturerOrSpec,
             hasSignalMetrics = true,
             rawRssi = rawRssi,
             filteredRssi = filteredRssi,

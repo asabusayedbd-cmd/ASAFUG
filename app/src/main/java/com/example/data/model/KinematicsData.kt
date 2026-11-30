@@ -59,11 +59,20 @@ data class KinematicsData(
     // Pedometer / Steps
     val sessionSteps: Int = 0,
 
-    // Seismic & Micro-Vibrations
+    // Precision Spirit Level / Surface Grade
+    val pitchTareDeg: Float = 0f,
+    val rollTareDeg: Float = 0f,
+    val surfaceSlopeDeg: Float = 0f,
+    val surfaceGradePercent: Float = 0f,
+
+    // Seismic, Micro-Vibrations & Mechanical RPM FFT
     val peakGroundAccPgaG: Float = 0.0f,
     val modifiedMercalliIntensity: Float = 1.0f,
+    val vibrationRmsMps2: Float = 0f,
+    val vibrationPeakHz: Float = 0f,
+    val vibrationRpm: Float = 0f,
 
-    // Real Geolocation & Place
+    // Real Geolocation, GNSS Satellites & Place
     val hasGpsFix: Boolean = false,
     val placeName: String = "",
     val locationProvider: String = "",
@@ -72,6 +81,10 @@ data class KinematicsData(
     val longitude: Double = 0.0,
     val altitudeGpsMeters: Double = 0.0,
     val speedMps: Float = 0f,
+    val satellitesInView: Int = 0,
+    val satellitesUsed: Int = 0,
+    val avgCn0DbHz: Float = 0f,
+    val gnssConstellations: String = "",
 
     // Geodetic Physics (WGS84 Somigliana)
     val theoreticalGravityMps2: Double = 9.80665,

@@ -201,6 +201,35 @@ class NearbySpectrumHub(private val context: Context) {
                 val history = ((existing?.rssiHistory ?: emptyList()) + filteredRssi).takeLast(20)
                 val (bearing, bearingCalibrated) = estimateBearingFromCompassGradient(key, filteredRssi)
 
+                val specParts = mutableListOf<String>()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val stdName = when (sr.wifiStandard) {
+                        ScanResult.WIFI_STANDARD_LEGACY -> "802.11a/b/g"
+                        ScanResult.WIFI_STANDARD_11N -> "Wi-Fi 4 (11n)"
+                        ScanResult.WIFI_STANDARD_11AC -> "Wi-Fi 5 (11ac)"
+                        ScanResult.WIFI_STANDARD_11AX -> "Wi-Fi 6 (11ax)"
+                        ScanResult.WIFI_STANDARD_11BE -> "Wi-Fi 7 (11be)"
+                        else -> ""
+                    }
+                    if (stdName.isNotEmpty()) specParts.add(stdName)
+                }
+                val bwMhz = when (sr.channelWidth) {
+                    ScanResult.CHANNEL_WIDTH_20MHZ -> "20 MHz"
+                    ScanResult.CHANNEL_WIDTH_40MHZ -> "40 MHz"
+                    ScanResult.CHANNEL_WIDTH_80MHZ -> "80 MHz"
+                    ScanResult.CHANNEL_WIDTH_160MHZ -> "160 MHz"
+                    ScanResult.CHANNEL_WIDTH_80MHZ_PLUS_MHZ -> "80+80 MHz"
+                    else -> ""
+                }
+                if (bwMhz.isNotEmpty()) specParts.add(bwMhz)
+                val caps = sr.capabilities ?: ""
+                when {
+                    caps.contains("SAE") || caps.contains("WPA3") -> specParts.add("WPA3")
+                    caps.contains("WPA2") -> specParts.add("WPA2")
+                    caps.contains("WPA") -> specParts.add("WPA")
+                    caps.contains("ESS") -> specParts.add("Open")
+                }
+
                 deviceMap[key] = BleDevicePhysics(
                     address = bssid,
                     name = ssid,
@@ -208,6 +237,7 @@ class NearbySpectrumHub(private val context: Context) {
                     category = if (isRtt) DeviceCategory.WIFI_RTT else DeviceCategory.WIFI,
                     frequencyMhz = freqMhz,
                     channelInfo = "$channelBand (${sr.frequency} MHz)",
+                    manufacturerOrSpec = specParts.joinToString(" • "),
                     hasSignalMetrics = true,
                     rawRssi = rawRssi,
                     filteredRssi = filteredRssi,

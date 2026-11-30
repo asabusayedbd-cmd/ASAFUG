@@ -55,6 +55,7 @@ fun KinematicsScreen(
     hasLocationPermission: Boolean,
     onRequestLocationRefresh: () -> Unit,
     onResetTripStats: () -> Unit,
+    onTareTilt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -283,6 +284,37 @@ fun KinematicsScreen(
                         color = TextSecondary
                     )
                 }
+
+                if (kinematics.satellitesInView > 0) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StatChip(
+                            label = strings.gnssSatellitesLabel,
+                            value = "${kinematics.satellitesUsed}/${kinematics.satellitesInView}",
+                            unit = "SV",
+                            color = NeonEmerald,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatChip(
+                            label = strings.gnssCn0Label,
+                            value = String.format(Locale.US, "%.1f", kinematics.avgCn0DbHz),
+                            unit = "dB-Hz",
+                            color = CyberCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (kinematics.gnssConstellations.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = kinematics.gnssConstellations,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
             }
         }
 
@@ -327,6 +359,36 @@ fun KinematicsScreen(
                     StatChip(strings.azimuthHeadingLabel, String.format(Locale.US, "%05.1f°", kinematics.azimuthYawDeg), "", CyberCyan, Modifier.weight(1f))
                     StatChip(strings.pitchLabel, String.format(Locale.US, "%.1f°", kinematics.pitchDeg), "", ElectricAmber, Modifier.weight(1f))
                     StatChip(strings.rollLabel, String.format(Locale.US, "%.1f°", kinematics.rollDeg), "", NeonEmerald, Modifier.weight(1f))
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatChip(
+                        label = strings.surfaceSlopeLabel,
+                        value = String.format(Locale.US, "%.2f", kinematics.surfaceSlopeDeg),
+                        unit = "°",
+                        color = CyberCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = strings.surfaceGradeLabel,
+                        value = String.format(Locale.US, "%.1f", kinematics.surfaceGradePercent),
+                        unit = "%",
+                        color = ElectricAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = onTareTilt,
+                        colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = CyberCyan),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("tare_tilt_btn")
+                    ) {
+                        Text(strings.zeroLevelBtn, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
@@ -421,6 +483,13 @@ fun KinematicsScreen(
                         )
                         Text(text = strings.peakGroundAccLabel, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatChip(strings.vibRmsLabel, String.format(Locale.US, "%.3f", kinematics.vibrationRmsMps2), "m/s²", CyberCyan, Modifier.weight(1f))
+                    StatChip(strings.vibPeakHzLabel, String.format(Locale.US, "%.1f", kinematics.vibrationPeakHz), "Hz", ElectricAmber, Modifier.weight(1f))
+                    StatChip(strings.vibRpmLabel, String.format(Locale.US, "%.0f", kinematics.vibrationRpm), "RPM", NeonEmerald, Modifier.weight(1f))
                 }
             }
         }

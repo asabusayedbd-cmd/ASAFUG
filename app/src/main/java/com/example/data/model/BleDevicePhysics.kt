@@ -19,6 +19,7 @@ data class BleDevicePhysics(
     val category: DeviceCategory = DeviceCategory.BLE,
     val frequencyMhz: Float = 2440f,
     val channelInfo: String = "",
+    val manufacturerOrSpec: String = "",
     val ipAddress: String = "",
     val hasSignalMetrics: Boolean = true,
     val rawRssi: Int,

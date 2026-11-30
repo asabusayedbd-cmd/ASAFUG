@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.HardwareSensorInfo
@@ -54,6 +55,7 @@ fun EnvironmentScreen(
     strings: UiStrings,
     language: AppLanguage,
     onRequestMicPermission: () -> Unit,
+    onTareBaroAltitude: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -154,8 +156,15 @@ fun EnvironmentScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StatChip(
+                            label = strings.dbfsLabel,
+                            value = String.format(Locale.US, "%.1f", environmentalData.soundDbfs),
+                            unit = "dBFS",
+                            color = PlasmaMagenta,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatChip(
                             label = strings.dominantFreqLabel,
-                            value = if (environmentalData.dominantFreqHz > 0f) String.format(Locale.US, "%.0f", environmentalData.dominantFreqHz) else "---",
+                            value = if (environmentalData.dominantFreqHz > 0f) String.format(Locale.US, "%.1f", environmentalData.dominantFreqHz) else "---",
                             unit = "Hz",
                             color = ElectricAmber,
                             modifier = Modifier.weight(1f)
@@ -350,6 +359,36 @@ fun EnvironmentScreen(
                         StatChip(strings.airDensityLabel, String.format(Locale.US, "%.3f", environmentalData.airDensityKgM3), "kg/m³", TextPrimary, Modifier.weight(1f))
                         StatChip(strings.rmsVarLabel, String.format(Locale.US, "%.2f", environmentalData.pressureStats.rms), "hPa", TextPrimary, Modifier.weight(1f))
                         StatChip(strings.peakToPeakLabel, String.format(Locale.US, "%.2f", environmentalData.pressureStats.peakToPeak), "hPa", TextPrimary, Modifier.weight(1f))
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatChip(
+                            label = strings.relAltDeltaLabel,
+                            value = if (environmentalData.hasBaroReference) String.format(Locale.US, "%+.2f", environmentalData.relativeAltitudeDeltaM) else "---",
+                            unit = if (environmentalData.hasBaroReference) "m" else "",
+                            color = NeonEmerald,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatChip(
+                            label = strings.qnhSeaLevelLabel,
+                            value = if (environmentalData.solvedQnhHpa > 800f) String.format(Locale.US, "%.1f", environmentalData.solvedQnhHpa) else "---",
+                            unit = if (environmentalData.solvedQnhHpa > 800f) "hPa" else "",
+                            color = ElectricAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = onTareBaroAltitude,
+                            colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = CyberCyan),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("tare_baro_btn")
+                        ) {
+                            Text(strings.zeroFloorDeltaHBtn, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }

@@ -289,7 +289,8 @@ fun OmniSenseApp(
                     onRefreshSpectrum = {
                         spectrumHub.refreshNow()
                         bleHub.startScanning()
-                    }
+                    },
+                    onTareMagnetic = { sensorHub.tareMagneticBaseline() }
                 )
 
                 OmniSenseTab.ENVIRONMENT -> EnvironmentScreen(
@@ -299,7 +300,8 @@ fun OmniSenseApp(
                     language = currentLanguage,
                     onRequestMicPermission = {
                         permissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                    }
+                    },
+                    onTareBaroAltitude = { sensorHub.tareBarometerAltitude() }
                 )
 
                 OmniSenseTab.KINEMATICS -> KinematicsScreen(
@@ -321,7 +323,8 @@ fun OmniSenseApp(
                     },
                     onResetTripStats = {
                         sensorHub.resetTripSpeedStats()
-                    }
+                    },
+                    onTareTilt = { sensorHub.tareTilt() }
                 )
 
                 OmniSenseTab.PHYSICS_LAB -> PhysicsLabScreen(

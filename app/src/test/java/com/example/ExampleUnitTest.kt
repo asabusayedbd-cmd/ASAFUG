@@ -44,12 +44,12 @@ class ExampleUnitTest {
     fun testFftDominantFrequencyDetection() {
         val sampleRate = 44100
         val targetFreq = 1000.0
-        val samples = ShortArray(1024) { i ->
+        val samples = ShortArray(2048) { i ->
             (10000.0 * sin(2.0 * PI * targetFreq * i / sampleRate)).toInt().toShort()
         }
-        val detectedFreq = PhysicsCalculator.computeFftDominantFrequencyHz(samples, 1024, sampleRate)
-        // FFT bin resolution at 44100/1024 = ~43.07 Hz
-        assertEquals(targetFreq.toFloat(), detectedFreq, 45.0f)
+        val detectedFreq = PhysicsCalculator.computeFftDominantFrequencyHz(samples, 2048, sampleRate)
+        // Parabolic-interpolated 2048-pt FFT achieves sub-Hz accuracy
+        assertEquals(targetFreq.toFloat(), detectedFreq, 2.0f)
     }
 
     @Test
@@ -59,6 +59,9 @@ class ExampleUnitTest {
 
         val highAlt = PhysicsCalculator.calculateBarometricAltitude(900.0f)
         assertTrue("Altitude at 900 hPa should be above 900 meters", highAlt > 900f)
+
+        val solvedQnh = PhysicsCalculator.calculateQnhSeaLevelPressure(1001.28f, 100.0)
+        assertEquals(1013.25f, solvedQnh, 0.3f)
     }
 
     @Test
@@ -98,5 +101,24 @@ class ExampleUnitTest {
 
         val stopDist = PhysicsCalculator.calculateStoppingDistanceMeters(speedMps = 10f, frictionMu = 0.7f)
         assertTrue("Stopping distance at 10 m/s should be ~7.28m", stopDist in 7.0f..7.6f)
+    }
+
+    @Test
+    fun testDbfsVibrationAndBleCompanyLookup() {
+        val dbfsHalf = PhysicsCalculator.calculateDbfs(16384.0)
+        assertEquals(-6.02f, dbfsHalf, 0.05f)
+
+        val sampleRate = 100f
+        val targetHz = 25.0
+        val vibSamples = FloatArray(64) { i ->
+            (9.81 + 1.5 * sin(2.0 * PI * targetHz * i / sampleRate)).toFloat()
+        }
+        val (rms, peakHz) = PhysicsCalculator.computeVibrationSpectrum(vibSamples, sampleRate)
+        assertTrue("AC-coupled RMS should be close to 1.5 / sqrt(2) = 1.06", rms in 0.9f..1.2f)
+        assertEquals(25.0f, peakHz, 1.5f)
+
+        assertEquals("Apple Inc.", PhysicsCalculator.identifyBleCompany(0x004C))
+        assertEquals("Samsung Electronics", PhysicsCalculator.identifyBleCompany(0x0075))
+        assertEquals("Google LLC", PhysicsCalculator.identifyBleCompany(0x00E0))
     }
 }

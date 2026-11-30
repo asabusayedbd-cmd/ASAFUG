@@ -30,6 +30,7 @@ import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 class SensorManagerHub(private val context: Context) : SensorEventListener {
 
@@ -88,6 +89,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
     private var previousPressureHpa: Float = 0f
     private var lastPressureUpdateTime: Long = 0L
     private var initialStepCount: Int = -1
+
+    // High-precision vibration FFT ring buffer & timestamps
+    private val vibAccSamples = ArrayDeque<Float>(64)
+    private var vibWindowStartNs: Long = 0L
 
     private var hubScope: CoroutineScope? = null
     private var tickerJob: Job? = null
@@ -212,6 +217,45 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
         )
     }
 
+    fun tareBarometerAltitude() {
+        val currentP = _environmentalData.value.pressureHpa
+        if (hasBarometer && currentP > 300f) {
+            _environmentalData.value = _environmentalData.value.copy(
+                hasBaroReference = true,
+                baroReferenceHpa = currentP,
+                relativeAltitudeDeltaM = 0f
+            )
+        }
+    }
+
+    fun tareMagneticBaseline() {
+        val currentB = _environmentalData.value.totalMagneticFieldUf
+        if (hasMagnetometer && currentB > 0f) {
+            _environmentalData.value = _environmentalData.value.copy(
+                magBaselineTareUt = currentB
+            )
+        }
+    }
+
+    fun tareTilt() {
+        val kin = _kinematicsData.value
+        _kinematicsData.value = kin.copy(
+            pitchTareDeg = kin.pitchDeg,
+            rollTareDeg = kin.rollDeg,
+            surfaceSlopeDeg = 0f,
+            surfaceGradePercent = 0f
+        )
+    }
+
+    fun updateGnssStatus(inView: Int, used: Int, avgCn0DbHz: Float, constellations: String) {
+        _kinematicsData.value = _kinematicsData.value.copy(
+            satellitesInView = inView,
+            satellitesUsed = used,
+            avgCn0DbHz = avgCn0DbHz,
+            gnssConstellations = constellations
+        )
+    }
+
     private fun updateSpeedKinematics() {
         val now = System.currentTimeMillis()
         val dt = ((now - lastTickTimeMs) / 1000f).coerceIn(0.01f, 0.5f)
@@ -282,6 +326,7 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
             )
             _environmentalData.value = env.copy(
                 soundLevelDb = sample.decibelsSpl,
+                soundDbfs = sample.dbfs,
                 soundStats = soundStats.getSnapshot(),
                 dominantFreqHz = sample.dominantFreqHz,
                 soundWavelengthM = wavelength,
@@ -396,6 +441,31 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     (measuredG.toDouble() - currentKin.theoreticalGravityMps2) * 100_000.0
                 } else 0.0
 
+                // 64-sample Accelerometer FFT for Mechanical Vibration Hz & RPM
+                if (vibAccSamples.isEmpty()) vibWindowStartNs = currentTime
+                if (vibAccSamples.size >= 64) vibAccSamples.removeFirst()
+                vibAccSamples.addLast(totalMag)
+
+                var vibRms = currentKin.vibrationRmsMps2
+                var vibHz = currentKin.vibrationPeakHz
+                var vibRpm = currentKin.vibrationRpm
+                if (vibAccSamples.size == 64 && currentTime > vibWindowStartNs) {
+                    val elapsedSec = (currentTime - vibWindowStartNs) / 1e9f
+                    if (elapsedSec > 0.1f) {
+                        val sampleRateHz = 63f / elapsedSec
+                        val (rms, peakHz) = PhysicsCalculator.computeVibrationSpectrum(
+                            vibAccSamples.toFloatArray(),
+                            sampleRateHz
+                        )
+                        vibRms = rms
+                        vibHz = peakHz
+                        vibRpm = peakHz * 60f
+                    }
+                    vibWindowStartNs = currentTime
+                    // Keep sliding 32 samples overlap
+                    repeat(32) { if (vibAccSamples.isNotEmpty()) vibAccSamples.removeFirst() }
+                }
+
                 _kinematicsData.value = currentKin.copy(
                     rawAccX = ax,
                     rawAccY = ay,
@@ -408,7 +478,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     gForceStats = gForceStats.getSnapshot(),
                     jerkMag = jerk,
                     peakGroundAccPgaG = pgaG,
-                    modifiedMercalliIntensity = mmi
+                    modifiedMercalliIntensity = mmi,
+                    vibrationRmsMps2 = vibRms,
+                    vibrationPeakHz = vibHz,
+                    vibrationRpm = vibRpm
                 )
             }
 
@@ -488,14 +561,22 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 val pitchDeg = Math.toDegrees(orientationAngles[1].toDouble()).toFloat()
                 val rollDeg = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
 
-                _kinematicsData.value = _kinematicsData.value.copy(
+                val currentKin = _kinematicsData.value
+                val relPitch = pitchDeg - currentKin.pitchTareDeg
+                val relRoll = rollDeg - currentKin.rollTareDeg
+                val slopeDeg = sqrt(relPitch * relPitch + relRoll * relRoll).coerceAtMost(89.9f)
+                val gradePct = (tan(Math.toRadians(slopeDeg.toDouble())) * 100.0).toFloat()
+
+                _kinematicsData.value = currentKin.copy(
                     pitchDeg = pitchDeg,
                     rollDeg = rollDeg,
                     azimuthYawDeg = trueAzimuth,
                     qW = q[0],
                     qX = q[1],
                     qY = q[2],
-                    qZ = q[3]
+                    qZ = q[3],
+                    surfaceSlopeDeg = slopeDeg,
+                    surfaceGradePercent = gradePct
                 )
             }
 
@@ -520,10 +601,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 val inclination = Math.toDegrees(atan2(mz.toDouble(), horizontalB.toDouble())).toFloat()
 
                 val currentEnv = _environmentalData.value
-                val anomaly = if (currentEnv.hasWmmCalibration) {
-                    abs(totalB - currentEnv.wmmExpectedFieldUt) > 18f || totalB < 18f
-                } else {
-                    totalB < 18f || totalB > 80f
+                val anomaly = when {
+                    currentEnv.magBaselineTareUt != null -> abs(totalB - currentEnv.magBaselineTareUt) > 12f
+                    currentEnv.hasWmmCalibration -> abs(totalB - currentEnv.wmmExpectedFieldUt) > 18f || totalB < 18f
+                    else -> totalB < 18f || totalB > 80f
                 }
 
                 _environmentalData.value = currentEnv.copy(
@@ -541,7 +622,17 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 val p = event.values[0]
                 pressureStats.add(p)
                 val currentEnv = _environmentalData.value
-                val alt = PhysicsCalculator.calculateBarometricAltitude(p)
+                val currentKin = _kinematicsData.value
+                val refP = if (currentEnv.hasBaroReference) currentEnv.baroReferenceHpa else p
+                val relAltDelta = if (currentEnv.hasBaroReference) {
+                    PhysicsCalculator.calculateBarometricAltitude(p, refP)
+                } else 0f
+                val solvedQnh = if (currentKin.hasGpsFix && currentKin.gpsAccuracyMeters <= 40f) {
+                    PhysicsCalculator.calculateQnhSeaLevelPressure(p, currentKin.altitudeGpsMeters)
+                } else currentEnv.solvedQnhHpa
+
+                val qnhForAlt = if (solvedQnh > 800f) solvedQnh else PhysicsCalculator.STANDARD_SEA_LEVEL_PRESSURE_HPA.toFloat()
+                val alt = PhysicsCalculator.calculateBarometricAltitude(p, qnhForAlt)
                 val tempForDensity = if (hasThermometer) currentEnv.ambientTempCelsius else 22f
                 val density = PhysicsCalculator.calculateAirDensity(p, tempForDensity)
 
@@ -550,7 +641,7 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 val prevAlt = lastBaroAltitudeM
                 if (prevAlt != null && now - lastBaroAltTimeMs >= 1000L) {
                     val vSpeed = (alt - prevAlt) / ((now - lastBaroAltTimeMs) / 1000f)
-                    _kinematicsData.value = _kinematicsData.value.copy(
+                    _kinematicsData.value = currentKin.copy(
                         verticalSpeedMps = vSpeed.coerceIn(-30f, 30f)
                     )
                     lastBaroAltitudeM = alt
@@ -583,6 +674,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     pressureHpa = p,
                     pressureStats = pressureStats.getSnapshot(),
                     barometricAltitudeMeters = alt,
+                    hasBaroReference = currentEnv.hasBaroReference || true,
+                    baroReferenceHpa = if (currentEnv.hasBaroReference) currentEnv.baroReferenceHpa else p,
+                    relativeAltitudeDeltaM = relAltDelta,
+                    solvedQnhHpa = solvedQnh,
                     airDensityKgM3 = density,
                     weatherTrend = trend
                 )
