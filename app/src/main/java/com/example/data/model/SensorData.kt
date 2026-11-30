@@ -119,12 +119,14 @@ data class EnvironmentalData(
     val batteryPowerWatts: Float = 0f,
     val batteryPercent: Int = 0,
 
-    // Acoustic / Sound Level + FFT
+    // Acoustic / Sound Level + FFT + Ultrasonic Covert Beacon Sniffer
     val soundLevelDb: Float = 0f,
     val soundDbfs: Float = -96f,
     val soundStats: StatsSnapshot = StatsSnapshot(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0),
     val dominantFreqHz: Float = 0f,
     val soundWavelengthM: Float = 0f,
+    val ultrasonicPeakHz: Float = 0f,
+    val ultrasonicSnrDb: Float = 0f,
     val micPermissionGranted: Boolean = false,
 
     // Hardware Sensor presence flags

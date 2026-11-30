@@ -31,10 +31,12 @@ import com.example.data.model.EnvironmentalData
 import com.example.data.model.HardwareSensorInfo
 import com.example.data.physics.PhysicsCalculator
 import com.example.data.sensor.SonarEchoResult
+import com.example.data.sensor.TrngEntropyResult
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
 import com.example.ui.components.CalibrationLabCard
 import com.example.ui.components.FuturisticCard
+import com.example.ui.components.HardwareMetrologyCard
 import com.example.ui.components.StatChip
 import com.example.ui.components.StatsSummaryRow
 import com.example.ui.theme.BorderSubtle
@@ -57,6 +59,8 @@ fun EnvironmentScreen(
     hardwareSensors: List<HardwareSensorInfo>,
     calibrationState: CalibrationState,
     sonarResult: SonarEchoResult,
+    trngState: TrngEntropyResult,
+    hasCameraPermission: Boolean,
     strings: UiStrings,
     language: AppLanguage,
     onRequestMicPermission: () -> Unit,
@@ -66,6 +70,8 @@ fun EnvironmentScreen(
     onSetSplOffset: (Float) -> Unit,
     onResetCalibration: () -> Unit,
     onTriggerSonarPing: () -> Unit,
+    onResetTrng: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -229,6 +235,20 @@ fun EnvironmentScreen(
                             color = TextMuted
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val beaconActive = environmentalData.ultrasonicPeakHz > 0f
+                    StatChip(
+                        label = if (isBangla) "গোপন আল্ট্রাসনিক বিকন স্নিফার (17.5–21.5 kHz)" else "Covert Ultrasonic Sniffer (17.5–21.5 kHz)",
+                        value = if (beaconActive) {
+                            String.format(Locale.US, "%.0f Hz (+%.1f dB)", environmentalData.ultrasonicPeakHz, environmentalData.ultrasonicSnrDb)
+                        } else {
+                            if (isBangla) "কোনো গোপন বিকন নেই (পরিষ্কার)" else "Clean (No Beacon)"
+                        },
+                        unit = "",
+                        color = if (beaconActive) LaserCrimson else NeonEmerald,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
@@ -243,6 +263,17 @@ fun EnvironmentScreen(
                 onStartGyroZeroing = onStartGyroZeroing,
                 onSetSplOffset = onSetSplOffset,
                 onResetCalibration = onResetCalibration
+            )
+        }
+
+        // Quantum Sensor TRNG & CameraX Rolling-Shutter Flicker Meter (100% Offline)
+        item {
+            HardwareMetrologyCard(
+                trngState = trngState,
+                hasCameraPermission = hasCameraPermission,
+                isBangla = isBangla,
+                onResetTrng = onResetTrng,
+                onRequestCameraPermission = onRequestCameraPermission
             )
         }
 

@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.location.GnssSatellitePoint
 import com.example.data.model.KinematicsData
 import com.example.data.universe.CosmicTelemetrySnapshot
+import com.example.data.universe.DeepSkyCatalogEngine
+import com.example.data.universe.DeepSkyCategory
 import com.example.data.universe.PlanetaryEphemerisEngine
 import com.example.data.universe.SpaceWeatherState
 import com.example.ui.theme.BorderSubtle
@@ -84,9 +86,27 @@ fun CosmicUniverseCard(
             PlanetaryEphemerisEngine.computeGalacticCenterHorizontal(utcNow, kinematics.latitude, kinematics.longitude)
         } else null
     }
+    val deepSkyPoints = remember(kinematics.hasGpsFix, kinematics.latitude, kinematics.longitude, cosmic.julianDate) {
+        if (kinematics.hasGpsFix) {
+            DeepSkyCatalogEngine.computeVisibleDeepSky(utcNow, kinematics.latitude, kinematics.longitude)
+        } else emptyList()
+    }
+    val galacticArc = remember(kinematics.hasGpsFix, kinematics.latitude, kinematics.longitude, cosmic.julianDate) {
+        if (kinematics.hasGpsFix) {
+            DeepSkyCatalogEngine.computeGalacticPlaneArc(utcNow, kinematics.latitude, kinematics.longitude)
+        } else emptyList()
+    }
+    val meteorShower = remember(kinematics.hasGpsFix, kinematics.latitude, kinematics.longitude, cosmic.julianDate) {
+        if (kinematics.hasGpsFix) {
+            DeepSkyCatalogEngine.computeActiveOrUpcomingMeteorShower(utcNow, kinematics.latitude, kinematics.longitude)
+        } else null
+    }
+    val lunarGeometry = remember(cosmic.julianDate) {
+        DeepSkyCatalogEngine.computeLunarGeometry(utcNow)
+    }
     val skyTargetMatch = remember(cosmic.skyAimRaHours, cosmic.skyAimDecDeg, planets) {
         if (kinematics.hasGpsFix) {
-            PlanetaryEphemerisEngine.findClosestSkyTarget(cosmic.skyAimRaHours, cosmic.skyAimDecDeg, planets)
+            DeepSkyCatalogEngine.findClosestDeepSkyOrPlanet(cosmic.skyAimRaHours, cosmic.skyAimDecDeg, planets)
         } else null
     }
     val twilight = remember(kinematics.hasGpsFix, kinematics.latitude, kinematics.longitude, cosmic.julianDate) {
@@ -276,6 +296,44 @@ fun CosmicUniverseCard(
                     paint.color = (p.colorHex or 0xFF000000L).toInt()
                     paint.textSize = 8.5.dp.toPx()
                     drawContext.canvas.nativeCanvas.drawText(p.shortCode, pt.x, pt.y - 7.dp.toPx(), paint)
+                }
+
+                // Plot Milky Way Galactic Plane Arc (b = 0 deg) above horizon
+                if (galacticArc.isNotEmpty()) {
+                    var prevPt: Offset? = null
+                    for (gp in galacticArc) {
+                        if (gp.elevationDeg >= 0f) {
+                            val pt = projectSky(gp.azimuthDeg, gp.elevationDeg)
+                            drawCircle(color = QuantumViolet.copy(alpha = 0.45f), radius = 2.dp.toPx(), center = pt)
+                            prevPt?.let { p0 ->
+                                drawLine(
+                                    color = QuantumViolet.copy(alpha = 0.35f),
+                                    start = p0,
+                                    end = pt,
+                                    strokeWidth = 1.5.dp.toPx()
+                                )
+                            }
+                            prevPt = pt
+                        } else {
+                            prevPt = null
+                        }
+                    }
+                }
+
+                // Plot Bright Nebulae, Galaxies & Star Clusters above 5 deg
+                for (ds in deepSkyPoints) {
+                    if (ds.elevationDeg < 5f || ds.obj.category == DeepSkyCategory.STAR) continue
+                    val pt = projectSky(ds.azimuthDeg, ds.elevationDeg)
+                    val col = Color(ds.obj.colorHex)
+                    drawCircle(
+                        color = col.copy(alpha = 0.7f),
+                        radius = 4.5.dp.toPx(),
+                        center = pt,
+                        style = Stroke(width = 1.4.dp.toPx())
+                    )
+                    paint.color = (ds.obj.colorHex or 0xFF000000L).toInt()
+                    paint.textSize = 7.5.dp.toPx()
+                    drawContext.canvas.nativeCanvas.drawText(ds.obj.code, pt.x, pt.y - 6.dp.toPx(), paint)
                 }
             }
 
@@ -513,6 +571,9 @@ fun CosmicUniverseCard(
         CosmicDeepSpaceSection(
             hasGpsFix = kinematics.hasGpsFix,
             planets = planets,
+            deepSkyPoints = deepSkyPoints,
+            meteorShower = meteorShower,
+            lunarGeometry = lunarGeometry,
             skyTargetMatch = skyTargetMatch,
             twilight = twilight,
             spaceWeather = spaceWeather,

@@ -20,6 +20,8 @@ data class AcousticSample(
     val decibelsSpl: Float,
     val dbfs: Float,
     val dominantFreqHz: Float,
+    val ultrasonicPeakHz: Float = 0f,
+    val ultrasonicSnrDb: Float = 0f,
     val permissionGranted: Boolean
 )
 
@@ -83,7 +85,19 @@ class AudioAcousticMeter(private val context: Context) {
                         } else {
                             0f
                         }
-                        onUpdate(AcousticSample(decibels, dbfs, dominantFreq, permissionGranted = true))
+                        val ultra = if (readCount >= 1024) {
+                            HardwareMetrologyEngine.detectUltrasonicBeacon(buffer, readCount, sampleRate)
+                        } else UltrasonicBeaconReading()
+                        onUpdate(
+                            AcousticSample(
+                                decibelsSpl = decibels,
+                                dbfs = dbfs,
+                                dominantFreqHz = dominantFreq,
+                                ultrasonicPeakHz = ultra.peakFreqHz,
+                                ultrasonicSnrDb = ultra.snrDb,
+                                permissionGranted = true
+                            )
+                        )
                     }
                     delay(80)
                 }

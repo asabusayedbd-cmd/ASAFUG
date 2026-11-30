@@ -412,4 +412,129 @@ class ExampleUnitTest {
         assertEquals(1, audit.totalWifiAps)
         assertTrue("Channel 6 or 11 should be cleaner than Ch 1", audit.best24GhzChannel != 1)
     }
+
+    @Test
+    fun testDeepSkyCatalogAndHardwareMetrology() {
+        // 1. Offline Deep-Sky Catalog (30 Nebulae/Galaxies/Clusters/Stars) + Galactic Plane + Lunar Perigee/Apogee
+        assertTrue("Deep sky catalog should contain >= 30 objects", com.example.data.universe.DeepSkyCatalogEngine.catalog.size >= 30)
+        val nowMs = 1_750_485_600_000L
+        val deepPts = com.example.data.universe.DeepSkyCatalogEngine.computeVisibleDeepSky(nowMs, 23.75, 90.39)
+        assertEquals(com.example.data.universe.DeepSkyCatalogEngine.catalog.size, deepPts.size)
+        val galacticArc = com.example.data.universe.DeepSkyCatalogEngine.computeGalacticPlaneArc(nowMs, 23.75, 90.39)
+        assertEquals(24, galacticArc.size)
+
+        val m42Match = com.example.data.universe.DeepSkyCatalogEngine.findClosestDeepSkyOrPlanet(5.588, -5.391, emptyList())
+        assertTrue("Aiming at M42 should lock Orion Nebula", m42Match.nameEn.contains("M42"))
+        assertEquals(0.0f, m42Match.angularSeparationDeg, 0.2f)
+
+        val lunar = com.example.data.universe.DeepSkyCatalogEngine.computeLunarGeometry(nowMs)
+        assertTrue("Moon distance must be 350,000..410,000 km", lunar.distanceKm in 350_000.0..410_000.0)
+        assertTrue("Moon angular diameter must be 28..34 arcmin", lunar.angularDiameterArcmin in 28.0f..34.0f)
+
+        // 2. Narrowband 19,000 Hz Ultrasonic Covert Beacon Sniffer
+        val sr = 44100
+        val signal = ShortArray(2048) { i ->
+            (8000.0 * sin(2.0 * PI * 19_000.0 * i / sr)).toInt().toShort()
+        }
+        val beacon = com.example.data.sensor.HardwareMetrologyEngine.detectUltrasonicBeacon(signal, signal.size, sr)
+        assertTrue("19 kHz pure tone should trigger ultrasonic beacon detector", beacon.isBeaconDetected)
+        assertEquals(19_000f, beacon.peakFreqHz, 300f)
+
+        // 3. CameraX Rolling-Shutter 100 Hz Flicker (50 Hz AC mains full-wave optical ripple)
+        val rows = FloatArray(240) { y ->
+            val t = (y.toDouble() / 240.0) * 0.022 // 22ms readout
+            (128.0 + 35.0 * sin(2.0 * PI * 100.0 * t)).toFloat()
+        }
+        val flicker = com.example.data.sensor.HardwareMetrologyEngine.analyzeRollingShutterFlicker(rows, 22.0)
+        assertEquals(100f, flicker.dominantFlickerHz, 12f)
+        assertTrue("Modulation depth should be ~27%", flicker.modulationDepthPercent > 15f)
+
+        // 4. Quantum Sensor TRNG Von Neumann Debiaser
+        val trng = com.example.data.sensor.HardwareMetrologyEngine.QuantumSensorTrng()
+        for (k in 0 until 200) {
+            trng.feedSensorSample(
+                9.81f + (k % 7) * 0.00137f,
+                0.012f + ((k * 3) % 11) * 0.00091f,
+                43.2f + ((k * 5) % 13) * 0.0021f
+            )
+        }
+        val snap = trng.getCurrentSnapshot()
+        assertTrue("TRNG should accumulate debiased bits", snap.debiasedBitsCount > 0)
+        if (snap.hexKey128Bit.isNotBlank()) {
+            assertTrue(snap.shannonEntropyBitsPerByte > 0.0)
+        }
+    }
+
+    @Test
+    fun testBleOffGridMeshCodecAndReassembly() {
+        // 1. Legacy multi-chunk encoding of bilingual Bangla + English message (<= 24 bytes per BLE AD frame)
+        val banglaEng = "জরুরি সাহায্য লাগবে! Meet at Dhaka Gate Lat:23.7512, Lon:90.3910 OK"
+        val chunks = com.example.data.mesh.BleMeshPacketCodec.encodeLegacyChunks(
+            msgId = 4123,
+            senderId = "AB12",
+            text = banglaEng,
+            isSos = true,
+            ttl = 4
+        )
+        assertTrue("Message must produce multiple <=24B chunks", chunks.size >= 4)
+        assertTrue("Every Legacy BLE ServiceData chunk must fit within 24 bytes", chunks.all { it.size <= 24 })
+
+        // 2. Reassemble out-of-order chunks on receiver node "XY99" & verify duplicate suppression
+        val reassembler = com.example.data.mesh.BleMeshReassembler(localNodeId = "XY99")
+        var result: com.example.data.mesh.BleMeshPacketCodec.ReassembledMessage? = null
+        for (raw in chunks.reversed()) {
+            val decoded = com.example.data.mesh.BleMeshPacketCodec.decodePacket(raw)
+                as? com.example.data.mesh.BleMeshPacketCodec.DecodedChunk
+            assertNotNull(decoded)
+            val candidate = reassembler.ingest(decoded!!)
+            if (candidate != null) result = candidate
+        }
+        assertNotNull("Reassembled message must not be null", result)
+        assertEquals(banglaEng, result!!.text)
+        assertTrue(result.isSos)
+        assertEquals(4, result.ttlRemaining)
+
+        // Second ingest of same chunk must be deduplicated cleanly
+        val dupChunk = com.example.data.mesh.BleMeshPacketCodec.decodePacket(chunks.first())
+            as com.example.data.mesh.BleMeshPacketCodec.DecodedChunk
+        assertEquals(null, reassembler.ingest(dupChunk))
+
+        // 3. Bit-flip CRC-8 corruption must be rejected
+        val corrupted = chunks.first().copyOf()
+        corrupted[corrupted.size - 1] = (corrupted[corrupted.size - 1].toInt() xor 0xFF).toByte()
+        assertEquals(null, com.example.data.mesh.BleMeshPacketCodec.decodePacket(corrupted))
+
+        // 4. Extended Single-Frame Coded PHY (100-400m) encode/decode round-trip
+        val extBytes = com.example.data.mesh.BleMeshPacketCodec.encodeExtendedSingleFrame(
+            msgId = 8891,
+            senderId = "CD34",
+            text = banglaEng,
+            isSos = false,
+            ttl = 3
+        )
+        val extDecoded = com.example.data.mesh.BleMeshPacketCodec.decodePacket(extBytes)
+            as? com.example.data.mesh.BleMeshPacketCodec.DecodedChunk
+        assertNotNull(extDecoded)
+        val extMsg = reassembler.ingest(extDecoded!!)
+        assertNotNull(extMsg)
+        assertEquals(banglaEng, extMsg!!.text)
+
+        // 5. Same-Time Tab-Open Presence Heartbeat round-trip
+        val hbBytes = com.example.data.mesh.BleMeshPacketCodec.encodePresenceHeartbeat(
+            senderId = "EF56",
+            isTabOpen = true,
+            isAccepterArmed = true,
+            supportsCodedPhy = true,
+            seq = 17,
+            callsign = "Dhaka-01"
+        )
+        val hb = com.example.data.mesh.BleMeshPacketCodec.decodePacket(hbBytes)
+            as? com.example.data.mesh.BleMeshPacketCodec.DecodedPresence
+        assertNotNull(hb)
+        assertEquals("EF56", hb!!.senderId)
+        assertTrue(hb.isTabOpen)
+        assertTrue(hb.isAccepterArmed)
+        assertTrue(hb.supportsCodedPhy)
+        assertEquals("Dhaka-01", hb.callsign)
+    }
 }

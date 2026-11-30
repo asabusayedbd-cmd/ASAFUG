@@ -5,6 +5,7 @@ import android.location.Address
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.calibration.CalibrationManager
 import com.example.data.location.ReverseGeocodeFormatter
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -155,5 +156,40 @@ class ExampleRobolectricTest {
     assertEquals("2025 AB1", neo!!.designation)
     assertTrue("0.00514 AU should be ~2.0 Lunar Distances", neo.missDistanceLunarDistances in 1.8..2.2)
     assertEquals(14.2, neo.relativeVelocityKmS, 0.01)
+  }
+
+  @Test
+  fun `ble mesh room database saves and deduplicates accepted offline messages`() = kotlinx.coroutines.test.runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val db = androidx.room.Room.inMemoryDatabaseBuilder(
+      context,
+      com.example.data.mesh.OmniSenseMeshDatabase::class.java
+    ).allowMainThreadQueries().build()
+    try {
+      val repo = com.example.data.mesh.BleMeshRepository(db.meshMessageDao())
+      val msg = com.example.data.mesh.SavedMeshMessageEntity(
+        msgKey = "AB12:9001",
+        senderId = "AB12",
+        senderCallsign = "OM-AB12",
+        body = "Test offline mesh message",
+        isOutgoing = false,
+        isSos = false,
+        rssiDbm = -72,
+        distanceMeters = 18.5f,
+        ttlRemaining = 2,
+        phyMode = "LE_CODED_LR",
+        savedWhileBothTabOpen = true,
+        timestampMs = 1_750_000_000_000L
+      )
+      repo.saveMessage(msg)
+      // Duplicate msgKey should be ignored cleanly
+      repo.saveMessage(msg.copy(body = "Duplicate overwrite attempt"))
+      val list = repo.savedMessages.first()
+      assertEquals(1, list.size)
+      assertEquals("Test offline mesh message", list.first().body)
+      assertTrue(list.first().savedWhileBothTabOpen)
+    } finally {
+      db.close()
+    }
   }
 }

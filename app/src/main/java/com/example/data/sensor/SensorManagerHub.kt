@@ -56,6 +56,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
     private val _telemetryStream = MutableStateFlow<List<FloatArray>>(emptyList())
     val telemetryStream: StateFlow<List<FloatArray>> = _telemetryStream.asStateFlow()
 
+    private val quantumTrng = HardwareMetrologyEngine.QuantumSensorTrng()
+    private val _trngState = MutableStateFlow(TrngEntropyResult())
+    val trngState: StateFlow<TrngEntropyResult> = _trngState.asStateFlow()
+
     // Rolling statistics accumulators
     private val pressureStats = RunningStats(120)
     private val lightStats = RunningStats(120)
@@ -216,6 +220,11 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
         }
     }
 
+    fun resetTrngEntropy() {
+        quantumTrng.reset()
+        _trngState.value = quantumTrng.getCurrentSnapshot()
+    }
+
     fun resetTripSpeedStats() {
         maxSpeedMps = 0f
         tripDistanceMeters = 0f
@@ -353,6 +362,8 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 soundStats = soundStats.getSnapshot(),
                 dominantFreqHz = sample.dominantFreqHz,
                 soundWavelengthM = wavelength,
+                ultrasonicPeakHz = sample.ultrasonicPeakHz,
+                ultrasonicSnrDb = sample.ultrasonicSnrDb,
                 micPermissionGranted = true
             )
         }
@@ -666,6 +677,12 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                     magneticInclinationDeg = inclination,
                     magneticAnomalyDetected = anomaly
                 )
+                quantumTrng.feedSensorSample(
+                    lastAccX, lastAccY, lastAccZ,
+                    mx, my, mz
+                )?.let { snap ->
+                    _trngState.value = snap
+                }
             }
 
             Sensor.TYPE_PRESSURE -> {

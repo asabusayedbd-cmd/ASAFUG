@@ -67,6 +67,10 @@ fun PhysicsLabScreen(
     var betaVelocity by remember { mutableFloatStateOf(0.50f) }
     var redshiftZ by remember { mutableFloatStateOf(0.25f) }
 
+    var observerHeightM by remember { mutableFloatStateOf(30f) }
+    var linkDistKm by remember { mutableFloatStateOf(15f) }
+    var relativeHumidityPct by remember { mutableFloatStateOf(70f) }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
@@ -423,6 +427,94 @@ fun PhysicsLabScreen(
                         value = String.format(Locale.US, "%.0f", hubbleMpc),
                         unit = "Mpc",
                         color = ElectricAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // 6. WGS84 Earth Curvature, Geodesic Horizon, Fresnel Zone & Wet-Bulb Physics (100% Offline)
+        item {
+            val rEarthM = PhysicsCalculator.EARTH_EQUATORIAL_RADIUS_M
+            val horizonKm = kotlin.math.sqrt(2.0 * rEarthM * observerHeightM + observerHeightM * observerHeightM) / 1000.0
+            val dMeters = linkDistKm * 1000.0
+            val earthDropM = (dMeters * dMeters) / (2.0 * rEarthM)
+            val fresnelM = 17.32 * kotlin.math.sqrt(linkDistKm / (4.0 * 2.4)) // 1st Fresnel zone @ 2.4 GHz (km -> m)
+
+            // Stull (2011) Wet-Bulb Temperature (deg C) using baroTemp & relativeHumidityPct
+            val t = baroTemp.toDouble()
+            val rh = relativeHumidityPct.toDouble()
+            val wetBulbC = t * kotlin.math.atan(0.151977 * kotlin.math.sqrt(rh + 8.313659)) +
+                kotlin.math.atan(t + rh) - kotlin.math.atan(rh - 1.676331) +
+                0.00391838 * Math.pow(rh, 1.5) * kotlin.math.atan(0.023101 * rh) - 4.686035
+
+            FuturisticCard(
+                title = if (isBangla) "পৃথিবীর বক্রতা, দিগন্ত, ফ্রেনেল জোন ও ওয়েট-বাল্ব" else "EARTH CURVATURE, HORIZON, FRESNEL & HEAT STRESS",
+                badgeText = "GEODESY 100% OFFLINE",
+                badgeColor = NeonEmerald
+            ) {
+                Text(
+                    text = if (isBangla) "পর্যবেক্ষক / টাওয়ার উচ্চতা: ${observerHeightM.toInt()} m" else "Observer / Tower Height: ${observerHeightM.toInt()} m",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CyberCyan
+                )
+                Slider(
+                    value = observerHeightM,
+                    onValueChange = { observerHeightM = it },
+                    valueRange = 2f..500f,
+                    colors = SliderDefaults.colors(thumbColor = CyberCyan, activeTrackColor = CyberCyan),
+                    modifier = Modifier.testTag("geodesic_height_slider")
+                )
+
+                Text(
+                    text = if (isBangla) "দূরত্ব (বক্রতা ও ফ্রেনেল): ${linkDistKm.toInt()} km  |  আর্দ্রতা: ${relativeHumidityPct.toInt()}%" else "Target Distance: ${linkDistKm.toInt()} km  |  RH: ${relativeHumidityPct.toInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ElectricAmber
+                )
+                Slider(
+                    value = linkDistKm,
+                    onValueChange = { linkDistKm = it },
+                    valueRange = 1f..100f,
+                    colors = SliderDefaults.colors(thumbColor = ElectricAmber, activeTrackColor = ElectricAmber),
+                    modifier = Modifier.testTag("geodesic_dist_slider")
+                )
+
+                Slider(
+                    value = relativeHumidityPct,
+                    onValueChange = { relativeHumidityPct = it },
+                    valueRange = 10f..100f,
+                    colors = SliderDefaults.colors(thumbColor = NeonEmerald, activeTrackColor = NeonEmerald),
+                    modifier = Modifier.testTag("wetbulb_rh_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatChip(
+                        label = if (isBangla) "দিগন্ত দূরত্ব" else "Horizon Dist",
+                        value = String.format(Locale.US, "%.1f", horizonKm),
+                        unit = "km",
+                        color = CyberCyan,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = if (isBangla) "বক্রতা পতন" else "Earth Drop",
+                        value = String.format(Locale.US, "%.1f", earthDropM),
+                        unit = "m",
+                        color = ElectricAmber,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = if (isBangla) "ফ্রেনেল (2.4G)" else "Fresnel R₁",
+                        value = String.format(Locale.US, "%.1f", fresnelM),
+                        unit = "m",
+                        color = PlasmaMagenta,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatChip(
+                        label = if (isBangla) "ওয়েট-বাল্ব T_w" else "Wet-Bulb",
+                        value = String.format(Locale.US, "%.1f", wetBulbC),
+                        unit = "°C",
+                        color = NeonEmerald,
                         modifier = Modifier.weight(1f)
                     )
                 }

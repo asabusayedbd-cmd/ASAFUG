@@ -29,7 +29,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Speed
@@ -61,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.bluetooth.BleGattProbeHub
 import com.example.data.bluetooth.BleScannerHub
+import com.example.data.mesh.BleOffGridMeshHub
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.example.data.location.LocationProviderHub
@@ -82,6 +86,7 @@ import com.example.i18n.UiStrings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
+import com.example.ui.screens.BleMeshScreen
 import com.example.ui.screens.EnvironmentScreen
 import com.example.ui.screens.KinematicsScreen
 import com.example.ui.screens.PhysicsLabScreen
@@ -114,6 +119,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var stalkerTracker: StalkerPersistenceTracker
     private lateinit var targetHomingEngine: TargetLockHomingEngine
     private lateinit var spaceWeatherHub: SpaceWeatherHub
+    private lateinit var bleOffGridMeshHub: BleOffGridMeshHub
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -133,6 +139,7 @@ class MainActivity : ComponentActivity() {
         stalkerTracker = StalkerPersistenceTracker()
         targetHomingEngine = TargetLockHomingEngine(applicationContext)
         spaceWeatherHub = SpaceWeatherHub()
+        bleOffGridMeshHub = BleOffGridMeshHub(applicationContext)
 
         setContent {
             MyApplicationTheme {
@@ -150,7 +157,8 @@ class MainActivity : ComponentActivity() {
                     cctvLanScanner = cctvLanScanner,
                     stalkerTracker = stalkerTracker,
                     targetHomingEngine = targetHomingEngine,
-                    spaceWeatherHub = spaceWeatherHub
+                    spaceWeatherHub = spaceWeatherHub,
+                    bleOffGridMeshHub = bleOffGridMeshHub
                 )
             }
         }
@@ -165,6 +173,7 @@ class MainActivity : ComponentActivity() {
         wifiAwareMeshHub.stop()
         bleGattProbeHub.disconnect()
         cctvLanScanner.stopScan()
+        bleOffGridMeshHub.stop()
     }
 }
 
@@ -173,6 +182,7 @@ enum class OmniSenseTab(
     val testTag: String
 ) {
     RADAR(Icons.Default.Radar, "tab_radar"),
+    MESH(Icons.Default.Hub, "tab_mesh"),
     ENVIRONMENT(Icons.Default.Sensors, "tab_environment"),
     KINEMATICS(Icons.Default.Speed, "tab_kinematics"),
     PHYSICS_LAB(Icons.Default.Calculate, "tab_physics_lab"),
@@ -180,6 +190,7 @@ enum class OmniSenseTab(
 
     fun label(strings: UiStrings): String = when (this) {
         RADAR -> strings.tabRadar
+        MESH -> strings.tabMesh
         ENVIRONMENT -> strings.tabEnvironment
         KINEMATICS -> strings.tabKinematics
         PHYSICS_LAB -> strings.tabPhysicsLab
@@ -202,7 +213,8 @@ fun OmniSenseApp(
     cctvLanScanner: CctvLanScanner,
     stalkerTracker: StalkerPersistenceTracker,
     targetHomingEngine: TargetLockHomingEngine,
-    spaceWeatherHub: SpaceWeatherHub
+    spaceWeatherHub: SpaceWeatherHub,
+    bleOffGridMeshHub: BleOffGridMeshHub
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -215,6 +227,7 @@ fun OmniSenseApp(
     val hardwareSensors by sensorHub.hardwareSensors.collectAsStateWithLifecycle()
     val telemetryStream by sensorHub.telemetryStream.collectAsStateWithLifecycle()
     val calibrationState by sensorHub.calibrationState.collectAsStateWithLifecycle()
+    val trngState by sensorHub.trngState.collectAsStateWithLifecycle()
     val sonarResult by sonarEngine.result.collectAsStateWithLifecycle()
     val heatmapState by heatmapEngine.state.collectAsStateWithLifecycle()
     val meshState by wifiAwareMeshHub.state.collectAsStateWithLifecycle()
@@ -224,6 +237,12 @@ fun OmniSenseApp(
     val targetHomingState by targetHomingEngine.state.collectAsStateWithLifecycle()
     val gnssSatellites by locationHub.gnssSatellites.collectAsStateWithLifecycle()
     val spaceWeatherState by spaceWeatherHub.state.collectAsStateWithLifecycle()
+    val bleMeshState by bleOffGridMeshHub.state.collectAsStateWithLifecycle()
+    val savedMeshMessagesFlow = remember(bleOffGridMeshHub) {
+        bleOffGridMeshHub.start(scope)
+        bleOffGridMeshHub.savedMessages
+    }
+    val savedMeshMessages by savedMeshMessagesFlow.collectAsStateWithLifecycle()
     var cosmicTickSec by remember { mutableStateOf(System.currentTimeMillis() / 1000L) }
 
     val cosmicTelemetry = remember(
@@ -316,6 +335,7 @@ fun OmniSenseApp(
     ) {
         bleHub.checkPermissions()
         bleHub.startScanning()
+        bleOffGridMeshHub.refreshCapabilitiesAndPermissions()
         spectrumHub.refreshNow()
         locationHub.checkPermission()
         locationHub.start(scope)
@@ -335,6 +355,7 @@ fun OmniSenseApp(
     ) {
         bleHub.checkPermissions()
         bleHub.startScanning()
+        bleOffGridMeshHub.refreshCapabilitiesAndPermissions()
     }
 
     fun requestAllSensorPermissions() {
@@ -346,6 +367,7 @@ fun OmniSenseApp(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             permissions.add(Manifest.permission.BLUETOOTH_SCAN)
             permissions.add(Manifest.permission.BLUETOOTH_CONNECT)
+            permissions.add(Manifest.permission.BLUETOOTH_ADVERTISE)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
@@ -360,6 +382,11 @@ fun OmniSenseApp(
         spectrumHub.start(scope)
         locationHub.start(scope)
         wifiAwareMeshHub.start(scope)
+        bleOffGridMeshHub.start(scope)
+    }
+
+    LaunchedEffect(currentTab) {
+        bleOffGridMeshHub.setMeshTabOpen(currentTab == OmniSenseTab.MESH)
     }
 
     // Periodic 2 Hz Spatial Heatmap, Wi-Fi Aware Mesh telemetry, & Black-Box Recorder sampler
@@ -410,6 +437,7 @@ fun OmniSenseApp(
             wifiAwareMeshHub.stop()
             bleGattProbeHub.disconnect()
             cctvLanScanner.stopScan()
+            bleOffGridMeshHub.stop()
         }
     }
 
@@ -526,11 +554,54 @@ fun OmniSenseApp(
                     }
                 )
 
+                OmniSenseTab.MESH -> BleMeshScreen(
+                    meshState = bleMeshState,
+                    savedMessages = savedMeshMessages,
+                    kinematics = kinematicsData,
+                    language = currentLanguage,
+                    onRequestPermissions = { requestAllSensorPermissions() },
+                    onRequestEnableBluetooth = {
+                        try {
+                            enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                        } catch (_: Exception) {}
+                    },
+                    onToggleReceiver = { bleOffGridMeshHub.setReceiverEnabled(it) },
+                    onToggleAccepter = { bleOffGridMeshHub.setAccepterArmed(it) },
+                    onToggleAutoSave = { bleOffGridMeshHub.setAutoSaveWhenBothOpen(it) },
+                    onToggleRequirePeerOpen = { bleOffGridMeshHub.setRequirePeerTabOpenForAutoSave(it) },
+                    onToggleRelay = { bleOffGridMeshHub.setMeshRelayEnabled(it) },
+                    onAcceptPending = { bleOffGridMeshHub.acceptPendingMessage(it) },
+                    onRejectPending = { bleOffGridMeshHub.rejectPendingMessage(it) },
+                    onDeleteSaved = { bleOffGridMeshHub.deleteSavedMessage(it) },
+                    onClearAllSaved = { bleOffGridMeshHub.clearSavedMessages() },
+                    onChangeProfile = { bleOffGridMeshHub.setRangeProfile(it) },
+                    onChangeCallsign = { bleOffGridMeshHub.setCallsign(it) },
+                    onBroadcastBle = { text, isSos, ttl -> bleOffGridMeshHub.broadcastMessage(text, isSos, ttl) },
+                    onStopBroadcast = { bleOffGridMeshHub.stopBroadcast() },
+                    onSendCarrierSms = { phone, body ->
+                        val smsUri = Uri.parse("smsto:${Uri.encode(phone)}")
+                        val smsIntent = Intent(Intent.ACTION_SENDTO, smsUri).apply {
+                            putExtra("sms_body", body)
+                        }
+                        try {
+                            context.startActivity(smsIntent)
+                        } catch (_: Exception) {
+                            Toast.makeText(
+                                context,
+                                if (currentLanguage == AppLanguage.BANGLA) "এই ডিভাইসে SMS অ্যাপ পাওয়া যায়নি" else "No SMS app found on this device",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                )
+
                 OmniSenseTab.ENVIRONMENT -> EnvironmentScreen(
                     environmentalData = envData,
                     hardwareSensors = hardwareSensors,
                     calibrationState = calibrationState,
                     sonarResult = sonarResult,
+                    trngState = trngState,
+                    hasCameraPermission = hasCameraPermission,
                     strings = strings,
                     language = currentLanguage,
                     onRequestMicPermission = {
@@ -544,6 +615,10 @@ fun OmniSenseApp(
                     onTriggerSonarPing = {
                         val temp = if (envData.hasThermometer) envData.ambientTempCelsius else 22f
                         sonarEngine.triggerSonarPing(scope, temp)
+                    },
+                    onResetTrng = { sensorHub.resetTrngEntropy() },
+                    onRequestCameraPermission = {
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     }
                 )
 
@@ -723,6 +798,7 @@ fun OmniSenseBottomNavigation(
                         text = tabLabel,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
