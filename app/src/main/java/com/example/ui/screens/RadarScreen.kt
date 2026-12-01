@@ -102,6 +102,10 @@ fun RadarScreen(
     isScanning: Boolean,
     isBluetoothEnabled: Boolean,
     hasBluetoothPermission: Boolean,
+    hasFineLocationPermission: Boolean,
+    isLocationServiceEnabled: Boolean,
+    isWifiEnabled: Boolean,
+    bleScanErrorNote: String,
     kinematics: KinematicsData,
     environmentalData: EnvironmentalData,
     heatmapState: SpatialHeatmapState,
@@ -115,6 +119,8 @@ fun RadarScreen(
     language: AppLanguage,
     onRequestBluetoothPermission: () -> Unit,
     onRequestEnableBluetooth: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onOpenWifiSettings: () -> Unit,
     onRefreshSpectrum: () -> Unit,
     onTareMagnetic: () -> Unit,
     onClearHeatmap: () -> Unit,
@@ -228,8 +234,8 @@ fun RadarScreen(
             }
         }
 
-        // Permission / Bluetooth Radio Banners
-        if (!hasBluetoothPermission) {
+        // Permission / Location / Bluetooth / Wi-Fi Radio Diagnostic Banners
+        if (!hasBluetoothPermission || !hasFineLocationPermission) {
             item {
                 FuturisticCard(
                     title = strings.btPermissionTitle,
@@ -253,7 +259,47 @@ fun RadarScreen(
                     }
                 }
             }
-        } else if (!isBluetoothEnabled) {
+        }
+
+        if (!isLocationServiceEnabled) {
+            item {
+                FuturisticCard(
+                    title = if (isBangla) "ফোনের Location (GPS) সুইচ বন্ধ রয়েছে" else "Android Location Service Is OFF",
+                    badgeText = "LOCATION OFF",
+                    badgeColor = LaserCrimson,
+                    borderColor = LaserCrimson
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = LaserCrimson, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isBangla) {
+                                "অ্যান্ড্রয়েড নীতি অনুযায়ী ফোনের Location সুইচ বন্ধ থাকলে ওয়াই-ফাই, সেল টাওয়ার এবং ব্লুটুথ স্ক্যান ০ ফলাফল দেয়। অনুগ্রহ করে Location চালু করুন।"
+                            } else {
+                                "Android blocks Wi-Fi, Cell Tower, and Bluetooth scan results while system Location is OFF. Turn on Location to scan nearby devices."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenLocationSettings,
+                        colors = ButtonDefaults.buttonColors(containerColor = LaserCrimson, contentColor = VoidBlack),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("open_location_settings_btn")
+                    ) {
+                        Text(
+                            text = if (isBangla) "Location সেটিংস খুলুন" else "TURN ON LOCATION",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VoidBlack
+                        )
+                    }
+                }
+            }
+        }
+
+        if (hasBluetoothPermission && !isBluetoothEnabled) {
             item {
                 FuturisticCard(
                     title = strings.btDisabledTitle,
@@ -274,6 +320,64 @@ fun RadarScreen(
                         modifier = Modifier.fillMaxWidth().testTag("enable_bt_btn")
                     ) {
                         Text(strings.enableBluetoothBtn, style = MaterialTheme.typography.labelLarge, color = VoidBlack)
+                    }
+                }
+            }
+        }
+
+        if (!isWifiEnabled) {
+            item {
+                FuturisticCard(
+                    title = if (isBangla) "ওয়াই-ফাই রেডিও বন্ধ রয়েছে" else "Wi-Fi Radio Is OFF",
+                    badgeText = "WI-FI OFF",
+                    badgeColor = ElectricAmber,
+                    borderColor = ElectricAmber
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = ElectricAmber, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isBangla) {
+                                "আশপাশের রাউটার, হটস্পট ও Wi-Fi RTT মাপতে ওয়াই-ফাই চালু করুন।"
+                            } else {
+                                "Turn on Wi-Fi to detect nearby routers, hotspots, LAN/mDNS hosts, and Wi-Fi RTT anchors."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenWifiSettings,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricAmber, contentColor = VoidBlack),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("open_wifi_settings_btn")
+                    ) {
+                        Text(
+                            text = if (isBangla) "ওয়াই-ফাই চালু করুন" else "OPEN WI-FI SETTINGS",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = VoidBlack
+                        )
+                    }
+                }
+            }
+        }
+
+        if (bleScanErrorNote.isNotBlank()) {
+            item {
+                FuturisticCard(
+                    title = if (isBangla) "BLE স্ক্যান সতর্কতা ($bleScanErrorNote)" else "BLE Scanner Diagnostic ($bleScanErrorNote)",
+                    badgeText = "RETRY",
+                    badgeColor = ElectricAmber,
+                    borderColor = ElectricAmber
+                ) {
+                    Button(
+                        onClick = onRefreshSpectrum,
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = VoidBlack),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(strings.rescanNowBtn, style = MaterialTheme.typography.labelLarge, color = VoidBlack)
                     }
                 }
             }

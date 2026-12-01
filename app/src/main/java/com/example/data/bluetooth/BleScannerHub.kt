@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -13,8 +14,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.example.data.model.BleDevicePhysics
 import com.example.data.model.DeviceCategory
 import com.example.data.model.RfEnvironmentConfig
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -37,6 +41,7 @@ class BleScannerHub(private val context: Context) {
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager?.adapter
+    private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
     private var bleScanner: BluetoothLeScanner? = null
 
     private val _rfConfig = MutableStateFlow(RfEnvironmentConfig())
@@ -54,7 +59,14 @@ class BleScannerHub(private val context: Context) {
     private val _hasBluetoothPermission = MutableStateFlow(false)
     val hasBluetoothPermission: StateFlow<Boolean> = _hasBluetoothPermission.asStateFlow()
 
-    // Per-device Kalman filters, RSSI buffers, and Synthetic Aperture Compass RSSI sectors
+    private val _isLocationEnabled = MutableStateFlow(checkLocationServiceEnabled())
+    val isLocationEnabled: StateFlow<Boolean> = _isLocationEnabled.asStateFlow()
+
+    private val _scanErrorNote = MutableStateFlow("")
+    val scanErrorNote: StateFlow<String> = _scanErrorNote.asStateFlow()
+
+    // Thread-safe device registry, Kalman filters, RSSI buffers, and Synthetic Aperture Compass RSSI sectors
+    private val deviceMap = ConcurrentHashMap<String, BleDevicePhysics>()
     private val kalmanFilters = ConcurrentHashMap<String, KalmanFilter1D>()
     private val deviceHistory = ConcurrentHashMap<String, MutableList<Float>>()
     // 24 compass bins (15 deg each) storing average RSSI seen while phone faces that heading
@@ -64,53 +76,125 @@ class BleScannerHub(private val context: Context) {
     @Volatile
     private var currentPhoneHeadingDeg: Float = 0f
 
+    @Volatile
+    private var lastBleStartMs: Long = 0L
+
+    @Volatile
+    private var lastClassicBurstMs: Long = 0L
+
     private var scanCallback: ScanCallback? = null
     private var classicReceiver: BroadcastReceiver? = null
     private var stateReceiver: BroadcastReceiver? = null
     private var statusPollJob: Job? = null
+    private var classicBurstJob: Job? = null
+    private var hubScope: CoroutineScope? = null
 
     fun updatePhoneHeading(headingDeg: Float) {
         currentPhoneHeadingDeg = headingDeg
     }
 
+    private fun checkLocationServiceEnabled(): Boolean {
+        val lm = locationManager ?: return true
+        return try {
+            LocationManagerCompat.isLocationEnabled(lm)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun hasConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
     fun checkPermissions(): Boolean {
-        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val scanGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_SCAN) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
                 PackageManager.PERMISSION_GRANTED
         }
-        _hasBluetoothPermission.value = granted
-        _isBluetoothEnabled.value = bluetoothAdapter?.isEnabled == true
-        return granted
+        _hasBluetoothPermission.value = scanGranted
+        _isBluetoothEnabled.value = try {
+            bluetoothAdapter?.isEnabled == true
+        } catch (_: Exception) {
+            false
+        }
+        _isLocationEnabled.value = checkLocationServiceEnabled()
+        return scanGranted
     }
 
     fun start(scope: CoroutineScope) {
+        hubScope = scope
         registerBluetoothStateReceiver()
         checkPermissions()
         startScanning()
 
         statusPollJob?.cancel()
         statusPollJob = scope.launch(Dispatchers.Default) {
+            var tick = 0
             while (isActive) {
-                val enabled = bluetoothAdapter?.isEnabled == true
-                _isBluetoothEnabled.value = enabled
-                checkPermissions()
-                // Purge stale real devices not seen in > 45 seconds
+                val permOk = checkPermissions()
+                val btOn = _isBluetoothEnabled.value
                 val now = System.currentTimeMillis()
-                val activeList = _detectedDevices.value.filter {
-                    (now - it.lastSeenTimestampMs) < 45_000L
+
+                // Auto-recover scanning if permissions or BT/Location were turned on after launch, or if scan failed
+                if (permOk && btOn && !_isScanning.value && (now - lastBleStartMs) > 4_000L) {
+                    startScanning()
                 }
-                if (activeList.size != _detectedDevices.value.size) {
-                    _detectedDevices.value = activeList
+
+                // Refresh connected BLE peripherals (e.g. watches/earbuds that stop advertising while connected)
+                if (permOk && btOn) {
+                    collectConnectedBleDevices()
                 }
+
+                // Staggered Classic BT BR/EDR inquiry every ~36s (never immediately at t=0 so BLE isn't starved)
+                if (permOk && btOn && tick >= 2 && (now - lastClassicBurstMs) > 36_000L) {
+                    triggerClassicDiscoveryBurst()
+                }
+
+                // Purge stale real devices not seen in > 45 seconds
+                var removed = false
+                val iter = deviceMap.entries.iterator()
+                while (iter.hasNext()) {
+                    val entry = iter.next()
+                    if ((now - entry.value.lastSeenTimestampMs) >= 45_000L) {
+                        iter.remove()
+                        removed = true
+                    }
+                }
+                if (removed) {
+                    emitDevices()
+                }
+
+                tick++
                 delay(2000)
             }
         }
     }
 
+    fun rescanNow(scope: CoroutineScope? = hubScope) {
+        if (scope != null) hubScope = scope
+        checkPermissions()
+        val now = System.currentTimeMillis()
+        if ((now - lastBleStartMs) > 2500L) {
+            stopScanning()
+            startScanning()
+        }
+        collectConnectedBleDevices()
+        triggerClassicDiscoveryBurst(force = true)
+    }
+
     fun stop() {
+        classicBurstJob?.cancel()
+        classicBurstJob = null
         stopScanning()
         unregisterReceivers()
         statusPollJob?.cancel()
@@ -125,6 +209,7 @@ class BleScannerHub(private val context: Context) {
                     val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                     _isBluetoothEnabled.value = (state == BluetoothAdapter.STATE_ON)
                     if (state == BluetoothAdapter.STATE_ON) {
+                        _scanErrorNote.value = ""
                         startScanning()
                     } else if (state == BluetoothAdapter.STATE_OFF) {
                         stopScanning()
@@ -174,16 +259,30 @@ class BleScannerHub(private val context: Context) {
             return
         }
         _isBluetoothEnabled.value = true
-        if (_isScanning.value) return
+        if (_isScanning.value && scanCallback != null) return
 
-        // 1. Start Low-Latency BLE Scanner
+        // Start Low-Latency Aggressive BLE Scanner (both Legacy + BLE 5.0 Extended/Coded PHY when supported)
         try {
             bleScanner = bluetoothAdapter.bluetoothLeScanner
-            val settings = ScanSettings.Builder()
-                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-                .build()
+            if (bleScanner == null) {
+                _isScanning.value = false
+                _scanErrorNote.value = "BLE_SCANNER_UNAVAILABLE"
+                return
+            }
 
-            scanCallback = object : ScanCallback() {
+            val settingsBuilder = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
+                .setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE)
+                .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
+                .setReportDelay(0L)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bluetoothAdapter.isLeExtendedAdvertisingSupported) {
+                settingsBuilder.setLegacy(false)
+                settingsBuilder.setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+            }
+
+            val cb = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult?) {
                     result?.let { processBleScanResult(it) }
                 }
@@ -193,17 +292,35 @@ class BleScannerHub(private val context: Context) {
                 }
 
                 override fun onScanFailed(errorCode: Int) {
-                    // Wait for next scan cycle
+                    if (errorCode != SCAN_FAILED_ALREADY_STARTED) {
+                        scanCallback = null
+                        _isScanning.value = false
+                        _scanErrorNote.value = "BLE_SCAN_ERR_$errorCode"
+                    }
                 }
             }
 
-            bleScanner?.startScan(null, settings, scanCallback)
+            scanCallback = cb
+            lastBleStartMs = System.currentTimeMillis()
+            bleScanner?.startScan(null, settingsBuilder.build(), cb)
+            _scanErrorNote.value = ""
             _isScanning.value = true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            scanCallback = null
             _isScanning.value = false
+            _scanErrorNote.value = e.javaClass.simpleName
         }
 
-        // 2. Also run Classic Bluetooth discovery to detect headphones, speakers, laptops & phones
+        collectConnectedBleDevices()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun triggerClassicDiscoveryBurst(force: Boolean = false) {
+        if (!hasConnectPermission() || bluetoothAdapter == null || !bluetoothAdapter.isEnabled) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastClassicBurstMs) < 30_000L) return
+        lastClassicBurstMs = now
+
         try {
             if (classicReceiver == null) {
                 classicReceiver = object : BroadcastReceiver() {
@@ -218,7 +335,11 @@ class BleScannerHub(private val context: Context) {
                             val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE).toInt()
                             if (device != null && rssi != Short.MIN_VALUE.toInt()) {
                                 val devName = try {
-                                    device.name ?: "BT Device ${device.address.takeLast(5)}"
+                                    if (hasConnectPermission()) {
+                                        device.name ?: "BT Device ${device.address.takeLast(5)}"
+                                    } else {
+                                        "BT Device ${device.address.takeLast(5)}"
+                                    }
                                 } catch (_: Exception) {
                                     "BT Device ${device.address.takeLast(5)}"
                                 }
@@ -236,9 +357,77 @@ class BleScannerHub(private val context: Context) {
                 }
                 context.registerReceiver(classicReceiver, IntentFilter(BluetoothDevice.ACTION_FOUND))
             }
-            if (!bluetoothAdapter.isDiscovering) {
-                bluetoothAdapter.startDiscovery()
+
+            if (bluetoothAdapter.isDiscovering) {
+                if (!force) return
+                bluetoothAdapter.cancelDiscovery()
             }
+            bluetoothAdapter.startDiscovery()
+
+            // Stop Classic inquiry after 9s so the shared 2.4 GHz radio returns full bandwidth to BLE
+            classicBurstJob?.cancel()
+            classicBurstJob = hubScope?.launch(Dispatchers.Default) {
+                delay(9_000L)
+                try {
+                    if (hasConnectPermission() && bluetoothAdapter.isDiscovering) {
+                        bluetoothAdapter.cancelDiscovery()
+                    }
+                } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun collectConnectedBleDevices() {
+        if (!hasConnectPermission() || bluetoothManager == null || bluetoothAdapter?.isEnabled != true) return
+        try {
+            val connected = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT)
+            val now = System.currentTimeMillis()
+            var added = false
+            for (dev in connected) {
+                val addr = dev.address ?: continue
+                // Only insert if not already tracked with live RSSI from BLE advertisements
+                val existing = deviceMap[addr]
+                if (existing == null || (!existing.hasSignalMetrics)) {
+                    val devName = try {
+                        dev.name?.takeIf { it.isNotBlank() } ?: "Connected BLE ${addr.takeLast(5)}"
+                    } catch (_: Exception) {
+                        "Connected BLE ${addr.takeLast(5)}"
+                    }
+                    val ouiMatch = com.example.data.security.OuiVendorDatabase.lookupMac(addr)
+                    deviceMap[addr] = BleDevicePhysics(
+                        address = addr,
+                        name = devName,
+                        transportType = "BLE Connected",
+                        category = DeviceCategory.BLE,
+                        frequencyMhz = 2440f,
+                        channelInfo = "Active GATT Link",
+                        manufacturerOrSpec = ouiMatch?.vendorName ?: "Connected Peripheral",
+                        hasSignalMetrics = false,
+                        rawRssi = 0,
+                        filteredRssi = 0f,
+                        txPower = _rfConfig.value.referenceTxPower,
+                        pathLossExponent = _rfConfig.value.pathLossExponent,
+                        estimatedDistanceMeters = 1.0f,
+                        minDistanceMeters = 0.5f,
+                        maxDistanceMeters = 2.0f,
+                        sphericalWaveAreaM2 = 0f,
+                        circularFootprintAreaM2 = 0f,
+                        uncertaintyRingAreaM2 = 0f,
+                        spatialVolumeM3 = 0f,
+                        powerFluxDensityUwM2 = 0f,
+                        electricFieldMvM = 0f,
+                        fresnelZoneRadiusMeters = 0f,
+                        fsplDb = 0f,
+                        rawBearingDegrees = null,
+                        isBearingCalibrated = false,
+                        lastSeenTimestampMs = now,
+                        vendorOuiName = ouiMatch?.vendorName.orEmpty()
+                    )
+                    added = true
+                }
+            }
+            if (added) emitDevices()
         } catch (_: Exception) {}
     }
 
@@ -250,7 +439,7 @@ class BleScannerHub(private val context: Context) {
             }
         } catch (_: Exception) {}
         try {
-            if (bluetoothAdapter?.isDiscovering == true) {
+            if (hasConnectPermission() && bluetoothAdapter?.isDiscovering == true) {
                 bluetoothAdapter.cancelDiscovery()
             }
         } catch (_: Exception) {}
@@ -264,7 +453,9 @@ class BleScannerHub(private val context: Context) {
         val address = device.address ?: return
         val scanRecord = result.scanRecord
         val name = try {
-            scanRecord?.deviceName ?: device.name ?: "BLE Node ${address.takeLast(5)}"
+            val fromRecord = scanRecord?.deviceName?.takeIf { it.isNotBlank() }
+            val fromDevice = if (hasConnectPermission()) device.name?.takeIf { it.isNotBlank() } else null
+            fromRecord ?: fromDevice ?: "BLE Node ${address.takeLast(5)}"
         } catch (_: Exception) {
             "BLE Node ${address.takeLast(5)}"
         }
@@ -277,7 +468,7 @@ class BleScannerHub(private val context: Context) {
         }
 
         val serviceUuidsHex = try {
-            scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase() } ?: emptyList()
+            scanRecord?.serviceUuids?.map { it.uuid.toString().uppercase(Locale.US) } ?: emptyList()
         } catch (_: Exception) {
             emptyList()
         }
@@ -287,7 +478,7 @@ class BleScannerHub(private val context: Context) {
             val sData = scanRecord?.serviceData
             if (sData != null) {
                 for ((uuid, bytes) in sData) {
-                    if (uuid.uuid.toString().uppercase().contains("FFFA") && bytes != null) {
+                    if (uuid.uuid.toString().uppercase(Locale.US).contains("FFFA") && bytes != null) {
                         val parsed = com.example.data.security.OpenDroneIdParser.parseBleServiceData(bytes)
                         if (parsed != null) {
                             openDroneSummary = parsed.toSummary()
@@ -307,7 +498,7 @@ class BleScannerHub(private val context: Context) {
                 val data = msd.valueAt(0)
                 if (data != null && data.isNotEmpty()) {
                     mfgFirstByte = data[0].toInt() and 0xFF
-                    mfgPrefixHex = data.take(3).joinToString("") { "%02X".format(it) }
+                    mfgPrefixHex = data.take(3).joinToString("") { String.format(Locale.US, "%02X", it) }
                 }
                 PhysicsCalculator.identifyBleCompany(companyId) ?: ""
             } else ""
@@ -362,49 +553,55 @@ class BleScannerHub(private val context: Context) {
 
         // 1. 1D Kalman Filter update
         val filter = kalmanFilters.getOrPut(address) { KalmanFilter1D(initialState = rawRssi.toFloat()) }
-        val filteredRssi = filter.update(rawRssi.toFloat())
+        val filteredRssi = synchronized(filter) { filter.update(rawRssi.toFloat()) }
 
         // 2. Rolling RSSI history & Standard Deviation (sigma)
         val history = deviceHistory.getOrPut(address) { mutableListOf() }
-        history.add(filteredRssi)
-        if (history.size > 25) history.removeAt(0)
-
-        val rssiStdDev = if (history.size >= 3) {
-            val mean = history.average().toFloat()
-            val varSum = history.map { (it - mean).pow(2) }.average().toFloat()
-            sqrt(varSum).coerceIn(1.2f, 8.0f)
-        } else {
-            3.0f
+        val historySnapshot: List<Float>
+        val rssiStdDev: Float
+        synchronized(history) {
+            history.add(filteredRssi)
+            if (history.size > 25) history.removeAt(0)
+            historySnapshot = history.toList()
+            rssiStdDev = if (history.size >= 3) {
+                val mean = history.average().toFloat()
+                val varSum = history.map { (it - mean).pow(2) }.average().toFloat()
+                sqrt(varSum).coerceIn(1.2f, 8.0f)
+            } else {
+                3.0f
+            }
         }
 
         // 3. Synthetic Aperture Azimuth-RSSI Gradient Bearing Estimator
-        // Tracks real signal strength per 15-deg compass bin as user turns holding the phone.
-        // Remains null (uncalibrated) until >= 4 distinct azimuth bins are sampled.
         val bins = azimuthRssiBins.getOrPut(address) { FloatArray(24) { -120f } }
-        val counts = azimuthSampleCounts.getOrPut(address) { IntArray(24) { 0 } }
+        val counts = azimuthSampleCounts.getOrPut(address) { IntArray(24) }
         val binIdx = (((currentPhoneHeadingDeg % 360f) + 360f) % 360f / 15f).toInt().coerceIn(0, 23)
 
-        if (counts[binIdx] == 0) {
-            bins[binIdx] = filteredRssi
-        } else {
-            bins[binIdx] = bins[binIdx] * 0.7f + filteredRssi * 0.3f
-        }
-        counts[binIdx]++
-
-        val populatedBins = counts.count { it > 0 }
-        val isBearingCalibrated = populatedBins >= 4
-        val bearing: Float? = if (isBearingCalibrated) {
-            var bestBin = 0
-            var bestRssi = -999f
-            for (b in 0 until 24) {
-                if (counts[b] > 0 && bins[b] > bestRssi) {
-                    bestRssi = bins[b]
-                    bestBin = b
-                }
+        val bearing: Float?
+        val isBearingCalibrated: Boolean
+        synchronized(bins) {
+            if (counts[binIdx] == 0) {
+                bins[binIdx] = filteredRssi
+            } else {
+                bins[binIdx] = bins[binIdx] * 0.7f + filteredRssi * 0.3f
             }
-            (bestBin * 15f) + 7.5f
-        } else {
-            null
+            counts[binIdx]++
+
+            val populatedBins = counts.count { it > 0 }
+            isBearingCalibrated = populatedBins >= 4
+            bearing = if (isBearingCalibrated) {
+                var bestBin = 0
+                var bestRssi = -999f
+                for (b in 0 until 24) {
+                    if (counts[b] > 0 && bins[b] > bestRssi) {
+                        bestRssi = bins[b]
+                        bestBin = b
+                    }
+                }
+                (bestBin * 15f) + 7.5f
+            } else {
+                null
+            }
         }
 
         // 4. Full RF Spatial Physics Calculations
@@ -422,7 +619,7 @@ class BleScannerHub(private val context: Context) {
 
         val ouiMatch = com.example.data.security.OuiVendorDatabase.lookupMac(address)
 
-        val updatedDevice = BleDevicePhysics(
+        deviceMap[address] = BleDevicePhysics(
             address = address,
             name = name,
             transportType = transportType,
@@ -449,33 +646,32 @@ class BleScannerHub(private val context: Context) {
             rawBearingDegrees = bearing,
             isBearingCalibrated = isBearingCalibrated,
             lastSeenTimestampMs = System.currentTimeMillis(),
-            rssiHistory = history.toList(),
+            rssiHistory = historySnapshot,
             vendorOuiName = ouiMatch?.vendorName.orEmpty(),
             bleCompanyId = bleCompanyId,
             bleFingerprint = bleFingerprint,
             serviceUuidsHex = serviceUuidsHex,
             openDroneIdSummary = openDroneIdSummary
         )
+        emitDevices()
+    }
 
-        val currentList = _detectedDevices.value.toMutableList()
-        val index = currentList.indexOfFirst { it.address == address }
-        if (index >= 0) {
-            currentList[index] = updatedDevice
-        } else {
-            currentList.add(updatedDevice)
-        }
-        currentList.sortBy { it.estimatedDistanceMeters }
-        _detectedDevices.value = currentList
+    private fun emitDevices() {
+        _detectedDevices.value = deviceMap.values.sortedWith(
+            compareBy<BleDevicePhysics> { !it.hasSignalMetrics }
+                .thenBy { it.estimatedDistanceMeters }
+        )
     }
 
     private fun recalculateAllDevices() {
         val config = _rfConfig.value
-        val updated = _detectedDevices.value.map { dev ->
+        for ((key, dev) in deviceMap) {
+            if (!dev.hasSignalMetrics) continue
             val distance = PhysicsCalculator.calculateDistanceMeters(dev.filteredRssi, config.referenceTxPower, config.pathLossExponent)
             val minDist = PhysicsCalculator.calculateDistanceMeters(dev.filteredRssi + 2.5f, config.referenceTxPower, config.pathLossExponent)
             val maxDist = PhysicsCalculator.calculateDistanceMeters(dev.filteredRssi - 2.5f, config.referenceTxPower, config.pathLossExponent)
 
-            dev.copy(
+            deviceMap[key] = dev.copy(
                 txPower = config.referenceTxPower,
                 pathLossExponent = config.pathLossExponent,
                 estimatedDistanceMeters = distance,
@@ -490,8 +686,7 @@ class BleScannerHub(private val context: Context) {
                 fresnelZoneRadiusMeters = PhysicsCalculator.calculateFresnelZoneRadius(distance, config.frequencyGhz),
                 fsplDb = PhysicsCalculator.calculateFspl(distance, config.frequencyGhz * 1000f)
             )
-        }.sortedBy { it.estimatedDistanceMeters }
-
-        _detectedDevices.value = updated
+        }
+        emitDevices()
     }
 }

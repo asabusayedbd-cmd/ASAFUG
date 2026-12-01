@@ -5,6 +5,10 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -284,7 +288,13 @@ fun OmniSenseApp(
     val isScanning by bleHub.isScanning.collectAsStateWithLifecycle()
     val isBluetoothEnabled by bleHub.isBluetoothEnabled.collectAsStateWithLifecycle()
     val hasBluetoothPermission by bleHub.hasBluetoothPermission.collectAsStateWithLifecycle()
+    val isBleLocationEnabled by bleHub.isLocationEnabled.collectAsStateWithLifecycle()
+    val bleScanErrorNote by bleHub.scanErrorNote.collectAsStateWithLifecycle()
+    val hasFineLocationPermission by spectrumHub.hasFineLocationPermission.collectAsStateWithLifecycle()
+    val isSpectrumLocationEnabled by spectrumHub.isLocationServiceEnabled.collectAsStateWithLifecycle()
+    val isWifiEnabled by spectrumHub.isWifiEnabled.collectAsStateWithLifecycle()
     val hasLocationPermission by locationHub.hasPermission.collectAsStateWithLifecycle()
+    val isLocationServiceEnabled = isBleLocationEnabled && isSpectrumLocationEnabled
 
     // Merge all detected nearby devices (BLE, Classic BT, Wi-Fi, Wi-Fi RTT, LAN/mDNS, Cell Towers)
     val allNearbyDevices = remember(bleDevices, spectrumDevices) {
@@ -380,6 +390,24 @@ fun OmniSenseApp(
             permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES)
         }
         permissionsLauncher.launch(permissions.toTypedArray())
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                bleHub.checkPermissions()
+                bleHub.startScanning()
+                bleOffGridMeshHub.refreshCapabilitiesAndPermissions()
+                spectrumHub.refreshNow()
+                locationHub.checkPermission()
+                sensorHub.refreshAcousticPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -503,6 +531,10 @@ fun OmniSenseApp(
                     isScanning = isScanning,
                     isBluetoothEnabled = isBluetoothEnabled,
                     hasBluetoothPermission = hasBluetoothPermission,
+                    hasFineLocationPermission = hasFineLocationPermission,
+                    isLocationServiceEnabled = isLocationServiceEnabled,
+                    isWifiEnabled = isWifiEnabled,
+                    bleScanErrorNote = bleScanErrorNote,
                     kinematics = kinematicsData,
                     environmentalData = envData,
                     heatmapState = heatmapState,
@@ -520,9 +552,20 @@ fun OmniSenseApp(
                             enableBluetoothLauncher.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
                         } catch (_: Exception) {}
                     },
+                    onOpenLocationSettings = {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        } catch (_: Exception) {}
+                    },
+                    onOpenWifiSettings = {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                        } catch (_: Exception) {}
+                    },
                     onRefreshSpectrum = {
+                        locationHub.checkPermission()
                         spectrumHub.refreshNow()
-                        bleHub.startScanning()
+                        bleHub.rescanNow(scope)
                     },
                     onTareMagnetic = { sensorHub.tareMagneticBaseline() },
                     onClearHeatmap = { heatmapEngine.clear() },
