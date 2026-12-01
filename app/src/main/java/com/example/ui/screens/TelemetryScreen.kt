@@ -270,14 +270,20 @@ fun TelemetryScreen(
                 ) {
                     StatChip(
                         label = "Mag [X,Y,Z]",
-                        value = String.format(Locale.US, "%.0f, %.0f, %.0f", environmentalData.magX, environmentalData.magY, environmentalData.magZ),
-                        unit = "μT",
+                        value = if (environmentalData.hasMagnetometer) {
+                            String.format(Locale.US, "%.0f, %.0f, %.0f", environmentalData.magX, environmentalData.magY, environmentalData.magZ)
+                        } else "N/A",
+                        unit = if (environmentalData.hasMagnetometer) "μT" else "",
                         color = NeonEmerald,
                         modifier = Modifier.weight(1f)
                     )
                     StatChip(
                         label = "SPL / Freq / Temp",
-                        value = String.format(Locale.US, "%.0fdB / %.0fHz / %.1f°C", environmentalData.soundLevelDb, environmentalData.dominantFreqHz, environmentalData.batteryTempCelsius),
+                        value = if (environmentalData.micPermissionGranted) {
+                            String.format(Locale.US, "%.0fdB / %.0fHz / %.1f°C", environmentalData.soundLevelDb, environmentalData.dominantFreqHz, environmentalData.batteryTempCelsius)
+                        } else {
+                            String.format(Locale.US, "N/A / N/A / %.1f°C", environmentalData.batteryTempCelsius)
+                        },
                         unit = "",
                         color = PlasmaMagenta,
                         modifier = Modifier.weight(1f)
@@ -291,6 +297,8 @@ fun TelemetryScreen(
             SindyDiscoveryLabCard(
                 sindyResult = sindyResult,
                 bufferedSamples = discoveryBufferSize,
+                hasMagnetometer = environmentalData.hasMagnetometer,
+                hasBarometer = environmentalData.hasBarometer,
                 isBangla = isBangla,
                 onRunDiscovery = onRunSindyDiscovery,
                 onClearBuffer = onClearSindyBuffer
@@ -301,6 +309,8 @@ fun TelemetryScreen(
         item {
             ChaosComplexityCard(
                 observations = discoveryObservations,
+                hasMagnetometer = environmentalData.hasMagnetometer,
+                hasBarometer = environmentalData.hasBarometer,
                 isBangla = isBangla
             )
         }

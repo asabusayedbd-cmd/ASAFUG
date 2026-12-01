@@ -150,11 +150,22 @@ fun GnssMetrologyCard(
 fun SindyDiscoveryLabCard(
     sindyResult: SindyDiscoveryResult,
     bufferedSamples: Int,
+    hasMagnetometer: Boolean,
+    hasBarometer: Boolean,
     isBangla: Boolean,
     onRunDiscovery: (DiscoveryTargetChannel) -> Unit,
     onClearBuffer: () -> Unit
 ) {
-    var selectedChannel by remember { mutableStateOf(sindyResult.targetChannel) }
+    var selectedChannel by remember {
+        mutableStateOf(
+            if (hasMagnetometer) sindyResult.targetChannel else DiscoveryTargetChannel.VERTICAL_ACC
+        )
+    }
+    val channelSensorReady = when (selectedChannel) {
+        DiscoveryTargetChannel.MAGNETIC -> hasMagnetometer
+        DiscoveryTargetChannel.PRESSURE -> hasBarometer
+        else -> true
+    }
 
     FuturisticCard(
         title = if (isBangla) {
@@ -204,6 +215,7 @@ fun SindyDiscoveryLabCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 onClick = { onRunDiscovery(selectedChannel) },
+                enabled = channelSensorReady,
                 colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = VoidBlack),
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.weight(1f).testTag("run_sindy_discovery_btn")
@@ -211,7 +223,11 @@ fun SindyDiscoveryLabCard(
                 Icon(Icons.Default.AutoGraph, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isBangla) "সমীকরণ খুঁজুন ($bufferedSamples)" else "DISCOVER LAW ($bufferedSamples frames)",
+                    text = when {
+                        !channelSensorReady -> if (isBangla) "সেন্সর অনুপস্থিত" else "NO HARDWARE SENSOR"
+                        isBangla -> "সমীকরণ খুঁজুন ($bufferedSamples)"
+                        else -> "DISCOVER LAW ($bufferedSamples frames)"
+                    },
                     style = MaterialTheme.typography.labelMedium
                 )
             }

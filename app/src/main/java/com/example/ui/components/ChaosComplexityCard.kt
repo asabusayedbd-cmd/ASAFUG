@@ -31,21 +31,37 @@ import java.util.Locale
 @Composable
 fun ChaosComplexityCard(
     observations: List<TelemetryObservation>,
+    hasMagnetometer: Boolean,
+    hasBarometer: Boolean,
     isBangla: Boolean
 ) {
-    var selectedChannel by remember { mutableStateOf(DiscoveryTargetChannel.MAGNETIC) }
+    var selectedChannel by remember {
+        mutableStateOf(
+            if (hasMagnetometer) DiscoveryTargetChannel.MAGNETIC else DiscoveryTargetChannel.VERTICAL_ACC
+        )
+    }
 
-    val res = remember(observations.size, selectedChannel) {
-        val series = DoubleArray(observations.size) { idx ->
-            val o = observations[idx]
-            when (selectedChannel) {
-                DiscoveryTargetChannel.PRESSURE -> o.pressureHpa
-                DiscoveryTargetChannel.MAGNETIC -> o.magUt
-                DiscoveryTargetChannel.VERTICAL_ACC -> o.accMagMps2
-                DiscoveryTargetChannel.THERMAL -> o.batteryTempC
+    val channelSensorReady = when (selectedChannel) {
+        DiscoveryTargetChannel.MAGNETIC -> hasMagnetometer
+        DiscoveryTargetChannel.PRESSURE -> hasBarometer
+        else -> true
+    }
+
+    val res = remember(observations.size, selectedChannel, channelSensorReady) {
+        if (!channelSensorReady) {
+            null
+        } else {
+            val series = DoubleArray(observations.size) { idx ->
+                val o = observations[idx]
+                when (selectedChannel) {
+                    DiscoveryTargetChannel.PRESSURE -> o.pressureHpa
+                    DiscoveryTargetChannel.MAGNETIC -> o.magUt
+                    DiscoveryTargetChannel.VERTICAL_ACC -> o.accMagMps2
+                    DiscoveryTargetChannel.THERMAL -> o.batteryTempC
+                }
             }
+            ChaosComplexityEngine.analyzeSeries(series)
         }
-        ChaosComplexityEngine.analyzeSeries(series)
     }
 
     FuturisticCard(
@@ -54,13 +70,17 @@ fun ChaosComplexityCard(
         } else {
             "NONLINEAR CHAOS, HURST EXPONENT & SAMP-EN"
         },
-        badgeText = "H=${String.format(Locale.US, "%.2f", res.hurstExponent)}",
+        badgeText = if (res != null) "H=${String.format(Locale.US, "%.2f", res.hurstExponent)}" else "NO SENSOR",
         badgeColor = QuantumViolet
     ) {
         Text(
-            text = if (isBangla) res.regimeBn else res.regimeEn,
+            text = when {
+                res == null -> if (isBangla) "এই ফোনে নির্বাচিত সেন্সরটি নেই (কোনো ডেটা তৈরি করা হয়নি)" else "Selected sensor hardware not installed on this device"
+                isBangla -> res.regimeBn
+                else -> res.regimeEn
+            },
             style = MaterialTheme.typography.bodySmall,
-            color = NeonEmerald
+            color = if (res == null) ElectricAmber else NeonEmerald
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -87,21 +107,21 @@ fun ChaosComplexityCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatChip(
                 label = "Sample Entropy",
-                value = String.format(Locale.US, "%.3f", res.sampleEntropy),
+                value = res?.let { String.format(Locale.US, "%.3f", it.sampleEntropy) } ?: "---",
                 unit = "",
                 color = CyberCyan,
                 modifier = Modifier.weight(1f)
             )
             StatChip(
                 label = "Hurst R/S (H)",
-                value = String.format(Locale.US, "%.3f", res.hurstExponent),
+                value = res?.let { String.format(Locale.US, "%.3f", it.hurstExponent) } ?: "---",
                 unit = "",
                 color = ElectricAmber,
                 modifier = Modifier.weight(1f)
             )
             StatChip(
                 label = "Lyapunov λ₁",
-                value = String.format(Locale.US, "%+.3f", res.lyapunovProxy),
+                value = res?.let { String.format(Locale.US, "%+.3f", it.lyapunovProxy) } ?: "---",
                 unit = "",
                 color = PlasmaMagenta,
                 modifier = Modifier.weight(1f)
@@ -112,14 +132,14 @@ fun ChaosComplexityCard(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatChip(
                 label = "Hjorth Mobility",
-                value = String.format(Locale.US, "%.3f", res.hjorthMobility),
+                value = res?.let { String.format(Locale.US, "%.3f", it.hjorthMobility) } ?: "---",
                 unit = "",
                 color = NeonEmerald,
                 modifier = Modifier.weight(1f)
             )
             StatChip(
                 label = "Hjorth Complexity",
-                value = String.format(Locale.US, "%.3f", res.hjorthComplexity),
+                value = res?.let { String.format(Locale.US, "%.3f", it.hjorthComplexity) } ?: "---",
                 unit = "",
                 color = CyberCyan,
                 modifier = Modifier.weight(1f)
@@ -129,9 +149,9 @@ fun ChaosComplexityCard(
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = if (isBangla) {
-                "নমুনা বাফার: ${res.sampleCount} ফ্রেম • H>0.5 দীর্ঘ-স্মৃতি প্রবণতা, λ₁>0 ক্যাওটিক বিচ্যুতি নির্দেশ করে।"
+                "নমুনা বাফার: ${res?.sampleCount ?: 0} ফ্রেম • H>0.5 দীর্ঘ-স্মৃতি প্রবণতা, λ₁>0 ক্যাওটিক বিচ্যুতি নির্দেশ করে।"
             } else {
-                "Buffer: ${res.sampleCount} epochs • H>0.5 indicates persistence, λ₁>0 indicates chaotic trajectory divergence."
+                "Buffer: ${res?.sampleCount ?: 0} epochs • H>0.5 indicates persistence, λ₁>0 indicates chaotic trajectory divergence."
             },
             style = MaterialTheme.typography.labelSmall,
             color = TextMuted

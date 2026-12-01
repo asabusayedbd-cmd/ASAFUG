@@ -34,13 +34,15 @@ object SeismoGeoPhysicsEngine {
         sampleRateHz: Float,
         tempC: Float,
         dewPointC: Float,
-        pressureHpa: Float
+        pressureHpa: Float,
+        hasThermoHygro: Boolean = true
     ): SeismoHvsrResult {
-        val lclMeters = if (tempC > -40f && dewPointC > -50f && tempC >= dewPointC) {
+        val lclMeters = if (hasThermoHygro && tempC > -40f && dewPointC > -50f && tempC >= dewPointC) {
             125.0f * (tempC - dewPointC)
         } else 0f
 
         val instability = when {
+            !hasThermoHygro -> "NO THERMO/HYGRO"
             lclMeters in 50f..700f && pressureHpa in 950f..1006f -> "CONVECTIVE / STORM RISK"
             lclMeters in 50f..1200f -> "HUMID BOUNDARY LAYER"
             else -> "STABLE TROPOSPHERE"

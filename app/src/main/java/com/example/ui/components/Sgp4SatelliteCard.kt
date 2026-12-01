@@ -43,12 +43,17 @@ fun Sgp4SatelliteCard(
     utcTickSec: Long,
     isBangla: Boolean
 ) {
-    val obsLat = if (kinematics.hasGpsFix) kinematics.latitude else 23.75
-    val obsLon = if (kinematics.hasGpsFix) kinematics.longitude else 90.39
-    val obsAlt = if (kinematics.hasGpsFix) kinematics.altitudeGpsMeters else 15.0
-
-    val passes = remember(obsLat, obsLon, obsAlt, utcTickSec) {
-        Sgp4SatelliteEngine.propagateAll(System.currentTimeMillis(), obsLat, obsLon, obsAlt)
+    val passes = remember(kinematics.hasGpsFix, kinematics.latitude, kinematics.longitude, kinematics.altitudeGpsMeters, utcTickSec) {
+        if (kinematics.hasGpsFix) {
+            Sgp4SatelliteEngine.propagateAll(
+                System.currentTimeMillis(),
+                kinematics.latitude,
+                kinematics.longitude,
+                kinematics.altitudeGpsMeters
+            )
+        } else {
+            emptyList()
+        }
     }
     val visibleCount = passes.count { it.isVisibleAboveHorizon }
 
@@ -58,8 +63,12 @@ fun Sgp4SatelliteCard(
         } else {
             "OFFLINE SGP4 ORBITAL PASS & DOPPLER TRACKER"
         },
-        badgeText = "$visibleCount/${passes.size} VISIBLE",
-        badgeColor = if (visibleCount > 0) NeonEmerald else QuantumViolet,
+        badgeText = if (kinematics.hasGpsFix) "$visibleCount/${passes.size} VISIBLE" else "GPS NEEDED",
+        badgeColor = when {
+            !kinematics.hasGpsFix -> ElectricAmber
+            visibleCount > 0 -> NeonEmerald
+            else -> QuantumViolet
+        },
         borderColor = QuantumViolet.copy(alpha = 0.55f)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -67,9 +76,9 @@ fun Sgp4SatelliteCard(
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = if (isBangla) {
-                    "কেপলারীয় + J2 অরবিট প্রোপাগেটর (ইন্টারনেট ছাড়াই ISS, Hubble, NOAA-19, Tiangong-এর Az/El ও RF ডপলার হিসাব)।"
+                    "কেপলারীয় + J2 অরবিট প্রোপাগেটর (রিয়েল GPS অবস্থানের ভিত্তিতে ISS, Hubble, NOAA-19, Tiangong-এর Az/El ও ডপলার হিসাব)।"
                 } else {
-                    "Keplerian + J2 secular propagator computing live Az/El, slant range, sub-sat footprint & RF Doppler shift offline."
+                    "Keplerian + J2 secular propagator computing live Az/El, slant range & RF Doppler from your real GPS position."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
@@ -77,55 +86,67 @@ fun Sgp4SatelliteCard(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        passes.forEach { sat ->
-            val elColor = if (sat.isVisibleAboveHorizon) NeonEmerald else TextMuted
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(SurfaceDark)
-                    .border(
-                        1.dp,
-                        if (sat.isVisibleAboveHorizon) NeonEmerald.copy(alpha = 0.55f) else BorderSubtle,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .padding(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        if (!kinematics.hasGpsFix) {
+            Text(
+                text = if (isBangla) {
+                    "GPS লক অপেক্ষমাণ: আপনার রিয়েল অক্ষাংশ-দ্রাঘিমাংশ পাওয়া গেলে স্যাটেলাইটের প্রকৃত অ্যাজিমুথ, এলিভেশন ও ডপলার শিফট দেখানো হবে।"
+                } else {
+                    "Waiting for real GPS fix — topocentric satellite look-angles and Doppler shift require live device coordinates."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = ElectricAmber
+            )
+        } else {
+            passes.forEach { sat ->
+                val elColor = if (sat.isVisibleAboveHorizon) NeonEmerald else TextMuted
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SurfaceDark)
+                        .border(
+                            1.dp,
+                            if (sat.isVisibleAboveHorizon) NeonEmerald.copy(alpha = 0.55f) else BorderSubtle,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(8.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${sat.def.name} (NORAD ${sat.def.noradId})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Az %03.0f° · El %+.1f°", sat.azimuthDeg, sat.elevationDeg),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = elColor
+                        )
+                    }
                     Text(
-                        text = "${sat.def.name} (NORAD ${sat.def.noradId})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary
+                        text = if (isBangla) sat.def.roleBn else sat.def.roleEn,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyberCyan
                     )
                     Text(
-                        text = String.format(Locale.US, "Az %03.0f° · El %+.1f°", sat.azimuthDeg, sat.elevationDeg),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = elColor
+                        text = String.format(
+                            Locale.US,
+                            "Range: %.0f km • Alt: %.0f km • Doppler: %+.0f Hz (%.3f MHz) • v=%.2f km/s",
+                            sat.slantRangeKm,
+                            sat.altitudeKm,
+                            sat.dopplerShiftHz,
+                            sat.def.downlinkMhz,
+                            sat.orbitalSpeedKmS
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (sat.isVisibleAboveHorizon) ElectricAmber else PlasmaMagenta.copy(alpha = 0.75f)
                     )
                 }
-                Text(
-                    text = if (isBangla) sat.def.roleBn else sat.def.roleEn,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CyberCyan
-                )
-                Text(
-                    text = String.format(
-                        Locale.US,
-                        "Range: %.0f km • Alt: %.0f km • Doppler: %+.0f Hz (%.3f MHz) • v=%.2f km/s",
-                        sat.slantRangeKm,
-                        sat.altitudeKm,
-                        sat.dopplerShiftHz,
-                        sat.def.downlinkMhz,
-                        sat.orbitalSpeedKmS
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (sat.isVisibleAboveHorizon) ElectricAmber else PlasmaMagenta.copy(alpha = 0.75f)
-                )
             }
         }
     }

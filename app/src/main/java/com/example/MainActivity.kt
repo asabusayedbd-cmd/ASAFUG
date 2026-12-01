@@ -486,8 +486,8 @@ fun OmniSenseApp(
             val kin = sensorHub.kinematicsData.value
             val nearby = bleHub.detectedDevices.value + spectrumHub.extraDetectedDevices.value
 
-            val magRef = env.magBaselineTareUt ?: if (env.hasWmmCalibration) env.wmmExpectedFieldUt else 45f
-            val magDelta = abs(env.totalMagneticFieldUf - magRef)
+            val magRef = env.magBaselineTareUt ?: if (env.hasWmmCalibration) env.wmmExpectedFieldUt else 0f
+            val magDelta = if (env.hasMagnetometer && magRef > 0f) abs(env.totalMagneticFieldUf - magRef) else 0f
             val strongestRf = nearby.filter { it.hasSignalMetrics }.maxOfOrNull { it.filteredRssi }
 
             heatmapEngine.recordSample(
@@ -533,9 +533,10 @@ fun OmniSenseApp(
                 aySamples = acc3.second,
                 azSamples = acc3.third,
                 sampleRateHz = accSr,
-                tempC = if (env.hasThermometer) env.ambientTempCelsius else env.batteryTempCelsius,
+                tempC = env.ambientTempCelsius,
                 dewPointC = env.dewPointCelsius,
-                pressureHpa = env.pressureHpa
+                pressureHpa = env.pressureHpa,
+                hasThermoHygro = env.hasThermometer && env.hasHygrometer
             )
             forensicsState = cyberForensicsEngine.evaluate(nearby, kin, env)
 
