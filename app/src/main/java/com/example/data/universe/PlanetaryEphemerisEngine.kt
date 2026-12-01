@@ -211,7 +211,7 @@ object PlanetaryEphemerisEngine {
         for (p in planets) {
             val sep = angularSepDeg(p.raHours, p.decDeg)
             if (sep < best.angularSeparationDeg) {
-                best = SkyTargetMatch(p.nameEn, p.nameBn, "Planet (${String.format("%.2f", p.distanceAu)} AU)", sep)
+                best = SkyTargetMatch(p.nameEn, p.nameBn, "Planet (${String.format(java.util.Locale.US, "%.2f", p.distanceAu)} AU)", sep)
             }
         }
         for (star in deepSkyBeacons) {

@@ -188,7 +188,7 @@ fun ArtificialHorizonView(
 
             // Azimuth / Compass Tape at top
             drawContext.canvas.nativeCanvas.drawText(
-                "HDG ${String.format("%03.0f°", azimuthDeg)}",
+                "HDG ${String.format(java.util.Locale.US, "%03.0f°", azimuthDeg)}",
                 center.x - 36f,
                 24f,
                 android.graphics.Paint().apply {

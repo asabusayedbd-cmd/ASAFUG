@@ -17,6 +17,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.example.data.science.DualBandCarrierSample
+import com.example.data.science.GnssFrontierMetrology
+import com.example.data.science.GnssMetrologyState
 import com.example.data.sensor.SensorManagerHub
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -68,6 +71,9 @@ class LocationProviderHub(
 
     private val _gnssSatellites = MutableStateFlow<List<GnssSatellitePoint>>(emptyList())
     val gnssSatellites: StateFlow<List<GnssSatellitePoint>> = _gnssSatellites.asStateFlow()
+
+    private val gnssMetrology = GnssFrontierMetrology()
+    val metrologyState: StateFlow<GnssMetrologyState> = gnssMetrology.state
 
     private var locationCallback: LocationCallback? = null
     private var nativeListener: LocationListener? = null
@@ -243,20 +249,43 @@ class LocationProviderHub(
                 override fun onGnssMeasurementsReceived(eventArgs: GnssMeasurementsEvent) {
                     var l5Count = 0
                     var multipathCount = 0
+                    val dualSamples = ArrayList<DualBandCarrierSample>(eventArgs.measurements.size)
+
                     for (m in eventArgs.measurements) {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && m.hasCarrierFrequencyHz()) {
-                            val freqHz = m.carrierFrequencyHz
-                            if (freqHz in 1_160_000_000f..1_210_000_000f) {
-                                l5Count++
-                            }
+                        val freqHz = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && m.hasCarrierFrequencyHz()) {
+                            m.carrierFrequencyHz.toDouble()
+                        } else 1_575_420_000.0
+
+                        if (freqHz in 1_160_000_000.0..1_210_000_000.0) {
+                            l5Count++
                         }
                         if (m.multipathIndicator == GnssMeasurement.MULTIPATH_INDICATOR_DETECTED) {
                             multipathCount++
                         }
+
+                        val adrValid = (m.accumulatedDeltaRangeState and GnssMeasurement.ADR_STATE_VALID) != 0
+                        val adr = if (adrValid) m.accumulatedDeltaRangeMeters else 0.0
+                        dualSamples.add(
+                            DualBandCarrierSample(
+                                key = "${m.constellationType}:${m.svid}",
+                                freqHz = freqHz,
+                                adrMeters = adr,
+                                pseudorangeMeters = m.pseudorangeRateMetersPerSecond
+                            )
+                        )
                     }
                     val clockBiasUncNs = if (eventArgs.clock.hasBiasUncertaintyNanos()) {
                         eventArgs.clock.biasUncertaintyNanos
                     } else 0.0
+                    val driftNsPerS = if (eventArgs.clock.hasDriftNanosPerSecond()) {
+                        eventArgs.clock.driftNanosPerSecond
+                    } else null
+
+                    gnssMetrology.recordEpoch(
+                        clockDriftNsPerSec = driftNsPerS,
+                        dualSamples = dualSamples
+                    )
+
                     sensorHub.updateGnssMeasurements(
                         l5Count = l5Count,
                         multipathCount = multipathCount,

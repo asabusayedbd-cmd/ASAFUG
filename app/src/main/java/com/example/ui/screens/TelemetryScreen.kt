@@ -47,10 +47,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
+import com.example.data.science.DiscoveryTargetChannel
+import com.example.data.science.SindyDiscoveryResult
 import com.example.data.telemetry.BlackBoxState
+import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.OscilloscopeGraph
+import com.example.ui.components.SindyDiscoveryLabCard
 import com.example.ui.components.StatChip
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
@@ -72,14 +76,20 @@ fun TelemetryScreen(
     environmentalData: EnvironmentalData,
     kinematics: KinematicsData,
     blackBoxState: BlackBoxState,
+    sindyResult: SindyDiscoveryResult,
+    discoveryBufferSize: Int,
+    language: AppLanguage,
     strings: UiStrings,
     onToggleBlackBox: () -> Unit,
     onClearBlackBox: () -> Unit,
     onGetSealedCsv: () -> String,
     onGetGpx: () -> String,
+    onRunSindyDiscovery: (DiscoveryTargetChannel) -> Unit,
+    onClearSindyBuffer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isBangla = language == AppLanguage.BANGLA
     var isFrozen by remember { mutableStateOf(false) }
     var frozenBuffer by remember { mutableStateOf<List<FloatArray>>(emptyList()) }
 
@@ -271,6 +281,17 @@ fun TelemetryScreen(
                     )
                 }
             }
+        }
+
+        // Offline Differential Equation Discovery Lab (SINDy STLSQ + Critical Slowing Down + Air-Ground Admittance)
+        item {
+            SindyDiscoveryLabCard(
+                sindyResult = sindyResult,
+                bufferedSamples = discoveryBufferSize,
+                isBangla = isBangla,
+                onRunDiscovery = onRunSindyDiscovery,
+                onClearBuffer = onClearSindyBuffer
+            )
         }
 
         // Tamper-Evident Multi-Sensor Black-Box Recorder (SHA-256 + GPX/CSV Share)

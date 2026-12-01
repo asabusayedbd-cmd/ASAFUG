@@ -359,7 +359,7 @@ object PhysicsCalculator {
         val minFloat = (absVal - deg) * 60.0
         val min = minFloat.toInt()
         val sec = (minFloat - min) * 60.0
-        return String.format("%d°%02d'%04.1f\"%s", deg, min, sec, dir)
+        return String.format(java.util.Locale.US, "%d°%02d'%04.1f\"%s", deg, min, sec, dir)
     }
 
     // --- GENERAL PHYSICS LAB SOLVERS ---

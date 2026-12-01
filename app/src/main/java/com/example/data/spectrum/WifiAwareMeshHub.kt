@@ -75,7 +75,7 @@ class WifiAwareMeshHub(private val context: Context) {
     private val _state = MutableStateFlow(
         WifiAwareMeshState(
             isSupported = wifiAwareManager != null,
-            isEnabled = wifiAwareManager?.isAvailable == true,
+            isEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && wifiAwareManager?.isAvailable == true,
             statusText = if (wifiAwareManager == null) "HARDWARE_UNSUPPORTED" else "READY"
         )
     )
@@ -320,9 +320,11 @@ class WifiAwareMeshHub(private val context: Context) {
     fun stop() {
         heartbeatJob?.cancel()
         heartbeatJob = null
-        try { publishSession?.close() } catch (_: Exception) {}
-        try { subscribeSession?.close() } catch (_: Exception) {}
-        try { session?.close() } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try { publishSession?.close() } catch (_: Exception) {}
+            try { subscribeSession?.close() } catch (_: Exception) {}
+            try { session?.close() } catch (_: Exception) {}
+        }
         publishSession = null
         subscribeSession = null
         session = null

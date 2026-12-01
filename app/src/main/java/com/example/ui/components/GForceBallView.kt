@@ -147,7 +147,7 @@ fun GForceBallView(
 
             // Magnitude Readout in corner
             drawContext.canvas.nativeCanvas.drawText(
-                String.format("%.2f G", gForce),
+                String.format(java.util.Locale.US, "%.2f G", gForce),
                 16f,
                 30f,
                 android.graphics.Paint().apply {

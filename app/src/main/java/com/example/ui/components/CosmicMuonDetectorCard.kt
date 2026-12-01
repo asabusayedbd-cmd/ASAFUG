@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.science.IonizingParticleClass
+import com.example.data.science.ParticleTrackClassifier
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
 import com.example.ui.theme.ElectricAmber
@@ -79,9 +81,12 @@ fun CosmicMuonDetectorCard(
     var meanLumaY by remember { mutableFloatStateOf(0f) }
     var isDarkArmed by remember { mutableStateOf(false) }
     var muonHitCount by remember { mutableIntStateOf(0) }
+    var alphaHitCount by remember { mutableIntStateOf(0) }
+    var gammaHitCount by remember { mutableIntStateOf(0) }
     var framesAnalyzed by remember { mutableIntStateOf(0) }
     var lastHitLog by remember { mutableStateOf("") }
     var maskedHotPixels by remember { mutableIntStateOf(0) }
+    var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
@@ -155,6 +160,8 @@ fun CosmicMuonDetectorCard(
             Button(
                 onClick = {
                     muonHitCount = 0
+                    alphaHitCount = 0
+                    gammaHitCount = 0
                     framesAnalyzed = 0
                     lastHitLog = ""
                 },
@@ -221,7 +228,7 @@ fun CosmicMuonDetectorCard(
                                             var x = 8
                                             while (x < w - 8) {
                                                 val idx = y * rowStride + x * pixelStride
-                                                if (idx < buffer.limit()) {
+                                                if (idx in 0 until buffer.limit()) {
                                                     sumY += (buffer.get(idx).toInt() and 0xFF)
                                                     sampleCount++
                                                 }
@@ -235,14 +242,17 @@ fun CosmicMuonDetectorCard(
                                         var newTransientHits = 0
                                         var maxSpike = 0
 
+                                        var frameTransientPixels: ArrayList<Triple<Int, Int, Int>>? = null
+
                                         if (darkCalibrated) {
                                             val currentFrameHot = HashSet<Long>()
+                                            val transientList = ArrayList<Triple<Int, Int, Int>>()
                                             var ry = 8
                                             while (ry < h - 8) {
                                                 var rx = 8
                                                 while (rx < w - 8) {
                                                     val idx = ry * rowStride + rx * pixelStride
-                                                    if (idx < buffer.limit()) {
+                                                    if (idx in 0 until buffer.limit()) {
                                                         val luma = buffer.get(idx).toInt() and 0xFF
                                                         if (luma >= 48 && (luma - avgY) >= 40f) {
                                                             val key = (rx.toLong() shl 16) or ry.toLong()
@@ -254,6 +264,7 @@ fun CosmicMuonDetectorCard(
                                                                     permanentHotMask.add(key)
                                                                 } else if (streak == 1) {
                                                                     newTransientHits++
+                                                                    transientList.add(Triple(rx, ry, luma))
                                                                     if (luma > maxSpike) maxSpike = luma
                                                                 }
                                                             }
@@ -263,6 +274,7 @@ fun CosmicMuonDetectorCard(
                                                 }
                                                 ry += 3
                                             }
+                                            frameTransientPixels = transientList
                                             // Prune transient pixels no longer glowing in next frame
                                             val iter = hitStreakByPixel.keys.iterator()
                                             while (iter.hasNext()) {
@@ -273,9 +285,26 @@ fun CosmicMuonDetectorCard(
                                             }
                                         }
 
-                                        val tsText = if (newTransientHits > 0) {
+                                        val classifiedEvents = if (frameTransientPixels != null && frameTransientPixels.isNotEmpty()) {
+                                            ParticleTrackClassifier.extractAndClassifyFrameHits(frameTransientPixels)
+                                        } else emptyList()
+
+                                        var addMuons = 0
+                                        var addAlpha = 0
+                                        var addGamma = 0
+                                        for (ev in classifiedEvents) {
+                                            when (ev.particleClass) {
+                                                IonizingParticleClass.COSMIC_MUON -> addMuons++
+                                                IonizingParticleClass.ALPHA_RADON -> addAlpha++
+                                                IonizingParticleClass.COMPTON_ELECTRON -> addGamma++
+                                            }
+                                        }
+
+                                        val tsText = if (classifiedEvents.isNotEmpty()) {
                                             val sdf = SimpleDateFormat("HH:mm:ss", Locale.US)
-                                            "${sdf.format(Date())} · Peak Y=$maxSpike @ ${String.format(Locale.US, "%.0fm", baroAltitudeMeters)}"
+                                            val top = classifiedEvents.maxByOrNull { it.totalEnergyY }!!
+                                            val species = if (isBangla) top.particleClass.labelBn else top.particleClass.labelEn
+                                            "${sdf.format(Date())} · $species (E=${String.format(Locale.US, "%.2f", top.eccentricity)}, θ=${String.format(Locale.US, "%.0f°", top.estimatedZenithDeg)})"
                                         } else null
 
                                         mainExecutor.execute {
@@ -283,8 +312,10 @@ fun CosmicMuonDetectorCard(
                                             isDarkArmed = darkCalibrated
                                             framesAnalyzed = frameCounter
                                             maskedHotPixels = permanentHotMask.size
-                                            if (newTransientHits > 0) {
-                                                muonHitCount += newTransientHits
+                                            if (classifiedEvents.isNotEmpty()) {
+                                                muonHitCount += addMuons
+                                                alphaHitCount += addAlpha
+                                                gammaHitCount += addGamma
                                                 if (tsText != null) lastHitLog = tsText
                                             }
                                         }
@@ -301,10 +332,17 @@ fun CosmicMuonDetectorCard(
                                     preview,
                                     analysis
                                 )
+                                boundCameraProvider = provider
                             } catch (_: Exception) {}
                         }, mainExecutor)
 
                         previewView
+                    },
+                    onRelease = {
+                        try {
+                            boundCameraProvider?.unbindAll()
+                        } catch (_: Exception) {}
+                        boundCameraProvider = null
                     },
                     modifier = Modifier.size(1.dp)
                 )
@@ -331,27 +369,38 @@ fun CosmicMuonDetectorCard(
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatChip(
-                    label = if (isBangla) "আয়োনাইজিং হিট" else "Muon Hits",
+                    label = if (isBangla) "মিউয়ন (ট্র্যাক)" else "Muons",
                     value = "$muonHitCount",
                     unit = "",
                     color = if (muonHitCount > 0) PlasmaMagenta else NeonEmerald,
                     modifier = Modifier.weight(1f)
                 )
                 StatChip(
-                    label = if (isBangla) "স্ক্যান ফ্রেম" else "Dark Frames",
-                    value = "$framesAnalyzed",
+                    label = if (isBangla) "আলফা (রেডন)" else "Alpha",
+                    value = "$alphaHitCount",
+                    unit = "",
+                    color = ElectricAmber,
+                    modifier = Modifier.weight(1f)
+                )
+                StatChip(
+                    label = if (isBangla) "গামা (e⁻)" else "Compton γ",
+                    value = "$gammaHitCount",
                     unit = "",
                     color = CyberCyan,
                     modifier = Modifier.weight(1f)
                 )
-                StatChip(
-                    label = if (isBangla) "হট-পিক্সেল মাস্ক" else "Hot Mask",
-                    value = "$maskedHotPixels",
-                    unit = "px",
-                    color = TextMuted,
-                    modifier = Modifier.weight(1f)
-                )
             }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (isBangla) {
+                    "স্ক্যান ডার্ক ফ্রেম: $framesAnalyzed • হট-পিক্সেল মাস্ক: $maskedHotPixels px"
+                } else {
+                    "Dark Frames Scanned: $framesAnalyzed • Masked Hot Pixels: $maskedHotPixels px"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = TextMuted
+            )
 
             if (lastHitLog.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))

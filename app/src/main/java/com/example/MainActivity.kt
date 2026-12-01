@@ -68,6 +68,7 @@ import com.example.data.mesh.BleOffGridMeshHub
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.example.data.location.LocationProviderHub
+import com.example.data.science.OfflineDiscoveryEngine
 import com.example.data.security.CctvLanScanner
 import com.example.data.security.StalkerPersistenceTracker
 import com.example.data.security.TargetLockHomingEngine
@@ -120,6 +121,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var targetHomingEngine: TargetLockHomingEngine
     private lateinit var spaceWeatherHub: SpaceWeatherHub
     private lateinit var bleOffGridMeshHub: BleOffGridMeshHub
+    private lateinit var offlineDiscoveryEngine: OfflineDiscoveryEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -140,6 +142,7 @@ class MainActivity : ComponentActivity() {
         targetHomingEngine = TargetLockHomingEngine(applicationContext)
         spaceWeatherHub = SpaceWeatherHub()
         bleOffGridMeshHub = BleOffGridMeshHub(applicationContext)
+        offlineDiscoveryEngine = OfflineDiscoveryEngine()
 
         setContent {
             MyApplicationTheme {
@@ -158,7 +161,8 @@ class MainActivity : ComponentActivity() {
                     stalkerTracker = stalkerTracker,
                     targetHomingEngine = targetHomingEngine,
                     spaceWeatherHub = spaceWeatherHub,
-                    bleOffGridMeshHub = bleOffGridMeshHub
+                    bleOffGridMeshHub = bleOffGridMeshHub,
+                    offlineDiscoveryEngine = offlineDiscoveryEngine
                 )
             }
         }
@@ -214,7 +218,8 @@ fun OmniSenseApp(
     stalkerTracker: StalkerPersistenceTracker,
     targetHomingEngine: TargetLockHomingEngine,
     spaceWeatherHub: SpaceWeatherHub,
-    bleOffGridMeshHub: BleOffGridMeshHub
+    bleOffGridMeshHub: BleOffGridMeshHub,
+    offlineDiscoveryEngine: OfflineDiscoveryEngine
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -236,14 +241,16 @@ fun OmniSenseApp(
     val cctvScanState by cctvLanScanner.state.collectAsStateWithLifecycle()
     val targetHomingState by targetHomingEngine.state.collectAsStateWithLifecycle()
     val gnssSatellites by locationHub.gnssSatellites.collectAsStateWithLifecycle()
+    val gnssMetrology by locationHub.metrologyState.collectAsStateWithLifecycle()
+    val sindyResult by offlineDiscoveryEngine.result.collectAsStateWithLifecycle()
     val spaceWeatherState by spaceWeatherHub.state.collectAsStateWithLifecycle()
     val bleMeshState by bleOffGridMeshHub.state.collectAsStateWithLifecycle()
     val savedMeshMessagesFlow = remember(bleOffGridMeshHub) {
-        bleOffGridMeshHub.start(scope)
-        bleOffGridMeshHub.savedMessages
+        bleOffGridMeshHub.ensureSavedMessages(scope)
     }
     val savedMeshMessages by savedMeshMessagesFlow.collectAsStateWithLifecycle()
     var cosmicTickSec by remember { mutableStateOf(System.currentTimeMillis() / 1000L) }
+    var discoveryBufferCount by remember { mutableStateOf(0) }
 
     val cosmicTelemetry = remember(
         kinematicsData.latitude,
@@ -417,6 +424,15 @@ fun OmniSenseApp(
             )
 
             blackBoxRecorder.recordFrame(env = env, kin = kin, nearbyCount = nearby.size)
+            offlineDiscoveryEngine.addObservation(
+                timestampMs = System.currentTimeMillis(),
+                pressureHpa = env.pressureHpa,
+                magUt = env.totalMagneticFieldUf,
+                accMagMps2 = kin.rawAccMag,
+                batteryTempC = env.batteryTempCelsius,
+                soundDb = env.soundLevelDb
+            )
+            discoveryBufferCount = offlineDiscoveryEngine.getBufferSize()
             targetHomingEngine.update(
                 devices = nearby,
                 phoneX = kin.localPosXMeters,
@@ -625,6 +641,7 @@ fun OmniSenseApp(
                 OmniSenseTab.KINEMATICS -> KinematicsScreen(
                     kinematics = kinematicsData,
                     gnssSatellites = gnssSatellites,
+                    gnssMetrology = gnssMetrology,
                     cosmicTelemetry = cosmicTelemetry,
                     spaceWeatherState = spaceWeatherState,
                     baroAltitudeMeters = envData.barometricAltitudeMeters,
@@ -671,11 +688,19 @@ fun OmniSenseApp(
                     environmentalData = envData,
                     kinematics = kinematicsData,
                     blackBoxState = blackBoxState,
+                    sindyResult = sindyResult,
+                    discoveryBufferSize = discoveryBufferCount,
+                    language = currentLanguage,
                     strings = strings,
                     onToggleBlackBox = { blackBoxRecorder.toggleRecording() },
                     onClearBlackBox = { blackBoxRecorder.clear() },
                     onGetSealedCsv = { blackBoxRecorder.exportSealedCsv() },
-                    onGetGpx = { blackBoxRecorder.exportGpx() }
+                    onGetGpx = { blackBoxRecorder.exportGpx() },
+                    onRunSindyDiscovery = { ch -> offlineDiscoveryEngine.runDiscovery(ch) },
+                    onClearSindyBuffer = {
+                        offlineDiscoveryEngine.clear()
+                        discoveryBufferCount = 0
+                    }
                 )
             }
         }

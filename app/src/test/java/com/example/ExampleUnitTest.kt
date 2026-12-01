@@ -537,4 +537,71 @@ class ExampleUnitTest {
         assertTrue(hb.supportsCodedPhy)
         assertEquals("Dhaka-01", hb.callsign)
     }
+
+    @Test
+    fun testFrontierScienceMetrologyParticlesAndSindy() {
+        // 1. GNSS Allan Deviation sigma_y(tau) & L1-L5 Dispersive Ionospheric STEC
+        val metrology = com.example.data.science.GnssFrontierMetrology()
+        var lastState: com.example.data.science.GnssMetrologyState? = null
+        for (i in 0 until 40) {
+            val jitter = if (i % 2 == 0) 5.0 else -5.0
+            val dual = listOf(
+                com.example.data.science.DualBandCarrierSample("GPS:12", 1_575_420_000.0, 100.0 + i * 0.01, 100.0),
+                com.example.data.science.DualBandCarrierSample("GPS:12", 1_176_450_000.0, 95.0 + i * 0.005, 95.0)
+            )
+            lastState = metrology.recordEpoch(
+                clockDriftNsPerSec = 120.0 + jitter,
+                dualSamples = dual,
+                timestampMs = 1_750_000_000_000L + i * 1000L
+            )
+        }
+        assertNotNull(lastState?.allanDev1s)
+        assertNotNull(lastState?.allanDev4s)
+        assertNotNull(lastState?.allanDev16s)
+        assertEquals(1, lastState!!.dualFreqL1L5Pairs)
+        assertTrue("STEC must be positive when L1 > L5 ADR", lastState.relativeStecTecu > 0.0)
+
+        // 2. Topological Dark-Frame Particle Spectroscopy (Muon vs Radon Alpha)
+        val muonTrackPixels = listOf(
+            Triple(10, 10, 90),
+            Triple(12, 12, 110),
+            Triple(14, 14, 105),
+            Triple(16, 16, 95),
+            Triple(18, 18, 88)
+        )
+        val alphaBlobPixels = listOf(
+            Triple(50, 50, 180),
+            Triple(51, 50, 175),
+            Triple(50, 51, 178),
+            Triple(51, 51, 185)
+        )
+        val events = com.example.data.science.ParticleTrackClassifier.extractAndClassifyFrameHits(
+            muonTrackPixels + alphaBlobPixels
+        )
+        assertEquals(2, events.size)
+        val muonEv = events.first { it.particleClass == com.example.data.science.IonizingParticleClass.COSMIC_MUON }
+        val alphaEv = events.first { it.particleClass == com.example.data.science.IonizingParticleClass.ALPHA_RADON }
+        assertTrue("Linear muon track eccentricity must be > 0.85", muonEv.eccentricity > 0.85f)
+        assertTrue("Symmetric alpha core eccentricity must be < 0.3", alphaEv.eccentricity < 0.3f)
+
+        // 3. Offline SINDy STLSQ Differential Equation Discovery: y(t) = 10 * exp(-0.5 * t) -> dy/dt = -0.5 * y
+        val observations = (0 until 40).map { k ->
+            val t = k * 0.1
+            val y = 45.0 + 10.0 * kotlin.math.exp(-0.5 * t)
+            com.example.data.science.TelemetryObservation(
+                tSec = t,
+                pressureHpa = 1013.25,
+                magUt = y,
+                accMagMps2 = 9.81,
+                batteryTempC = 32.0,
+                soundDb = 40.0
+            )
+        }
+        val sindy = com.example.data.science.OfflineDiscoveryEngine.discoverFromObservations(
+            observations = observations,
+            channel = com.example.data.science.DiscoveryTargetChannel.MAGNETIC
+        )
+        assertTrue("SINDy fit R^2 on clean exponential ODE should exceed 0.95 (was ${sindy.rSquared})", sindy.rSquared > 0.95)
+        assertTrue("Discovered equation must contain linear relaxation term '- 0.5' or 'x': ${sindy.discoveredEquation}", sindy.discoveredEquation.contains("x"))
+    }
 }

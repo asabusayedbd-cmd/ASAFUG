@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.location.GnssSatellitePoint
 import com.example.data.model.KinematicsData
 import com.example.data.physics.PhysicsCalculator
+import com.example.data.science.GnssMetrologyState
 import com.example.data.universe.CosmicTelemetrySnapshot
 import com.example.data.universe.SpaceWeatherState
 import com.example.i18n.AppLanguage
@@ -38,6 +39,7 @@ import com.example.ui.components.CosmicMuonDetectorCard
 import com.example.ui.components.CosmicUniverseCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.GForceBallView
+import com.example.ui.components.GnssMetrologyCard
 import com.example.ui.components.SpeedometerView
 import com.example.ui.components.StatChip
 import com.example.ui.components.StatsSummaryRow
@@ -56,6 +58,7 @@ import java.util.Locale
 fun KinematicsScreen(
     kinematics: KinematicsData,
     gnssSatellites: List<GnssSatellitePoint>,
+    gnssMetrology: GnssMetrologyState,
     cosmicTelemetry: CosmicTelemetrySnapshot,
     spaceWeatherState: SpaceWeatherState,
     baroAltitudeMeters: Float,
@@ -426,6 +429,14 @@ fun KinematicsScreen(
                     }
                 }
             }
+        }
+
+        // 2b. Atomic Clock Allan Deviation & L1-L5 Ionospheric Plasma Metrology
+        item {
+            GnssMetrologyCard(
+                metrology = gnssMetrology,
+                isBangla = isBangla
+            )
         }
 
         // 3. WGS84 Geodetic Physics & Planetary Rotation

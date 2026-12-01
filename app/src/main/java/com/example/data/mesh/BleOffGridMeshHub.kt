@@ -133,8 +133,7 @@ class BleOffGridMeshHub(private val context: Context) {
     private var loopJob: Job? = null
     private var txJob: Job? = null
 
-    fun start(scope: CoroutineScope) {
-        hubScope = scope
+    fun ensureSavedMessages(scope: CoroutineScope): StateFlow<List<SavedMeshMessageEntity>> {
         if (!::savedMessages.isInitialized) {
             savedMessages = repository.savedMessages.stateIn(
                 scope = scope,
@@ -142,6 +141,12 @@ class BleOffGridMeshHub(private val context: Context) {
                 initialValue = emptyList()
             )
         }
+        return savedMessages
+    }
+
+    fun start(scope: CoroutineScope) {
+        hubScope = scope
+        ensureSavedMessages(scope)
         refreshCapabilitiesAndPermissions()
         syncRadioLifecycle()
 
