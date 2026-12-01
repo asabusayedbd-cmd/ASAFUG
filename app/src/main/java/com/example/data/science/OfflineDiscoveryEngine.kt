@@ -75,6 +75,8 @@ class OfflineDiscoveryEngine {
 
     fun getBufferSize(): Int = synchronized(buffer) { buffer.size }
 
+    fun getObservationsSnapshot(): List<TelemetryObservation> = synchronized(buffer) { buffer.toList() }
+
     fun clear() {
         synchronized(buffer) {
             buffer.clear()

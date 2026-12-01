@@ -30,13 +30,19 @@ import com.example.data.calibration.CalibrationState
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.HardwareSensorInfo
 import com.example.data.physics.PhysicsCalculator
+import com.example.data.science.NistSuiteResult
+import com.example.data.sensor.AcousticsResearchResult
 import com.example.data.sensor.SonarEchoResult
 import com.example.data.sensor.TrngEntropyResult
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
+import com.example.ui.components.AcousticsResearchCard
+import com.example.ui.components.BiophysicsPpgCard
 import com.example.ui.components.CalibrationLabCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.HardwareMetrologyCard
+import com.example.ui.components.OpticalSpectrometerCard
+import com.example.ui.components.QuantumNistCard
 import com.example.ui.components.StatChip
 import com.example.ui.components.StatsSummaryRow
 import com.example.ui.theme.BorderSubtle
@@ -60,6 +66,8 @@ fun EnvironmentScreen(
     calibrationState: CalibrationState,
     sonarResult: SonarEchoResult,
     trngState: TrngEntropyResult,
+    nistResult: NistSuiteResult,
+    acousticsResult: AcousticsResearchResult,
     hasCameraPermission: Boolean,
     strings: UiStrings,
     language: AppLanguage,
@@ -70,6 +78,7 @@ fun EnvironmentScreen(
     onSetSplOffset: (Float) -> Unit,
     onResetCalibration: () -> Unit,
     onTriggerSonarPing: () -> Unit,
+    onCaptureAcousticsImpulse: () -> Unit,
     onResetTrng: () -> Unit,
     onRequestCameraPermission: () -> Unit,
     modifier: Modifier = Modifier
@@ -273,6 +282,43 @@ fun EnvironmentScreen(
                 hasCameraPermission = hasCameraPermission,
                 isBangla = isBangla,
                 onResetTrng = onResetTrng,
+                onRequestCameraPermission = onRequestCameraPermission
+            )
+        }
+
+        // Quantum NIST SP 800-22 Statistical Randomness Audit
+        item {
+            QuantumNistCard(
+                nistResult = nistResult,
+                isBangla = isBangla
+            )
+        }
+
+        // Acoustics RT60 Reverberation, Schroeder Decay & Material Tap Resonance
+        item {
+            AcousticsResearchCard(
+                acousticsResult = acousticsResult,
+                micGranted = environmentalData.micPermissionGranted,
+                isBangla = isBangla,
+                onRequestMicPermission = onRequestMicPermission,
+                onCaptureImpulse = onCaptureAcousticsImpulse
+            )
+        }
+
+        // Optical CIE 1931 Spectrometer, Blackbody Kelvin CCT & Beer-Lambert Absorbance
+        item {
+            OpticalSpectrometerCard(
+                hasCameraPermission = hasCameraPermission,
+                isBangla = isBangla,
+                onRequestCameraPermission = onRequestCameraPermission
+            )
+        }
+
+        // Biophysics Fingertip Optical PPG Heart Rate & HRV Lab (RMSSD / SDNN / pNN50)
+        item {
+            BiophysicsPpgCard(
+                hasCameraPermission = hasCameraPermission,
+                isBangla = isBangla,
                 onRequestCameraPermission = onRequestCameraPermission
             )
         }

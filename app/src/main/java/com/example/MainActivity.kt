@@ -68,14 +68,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.bluetooth.BleGattProbeHub
 import com.example.data.bluetooth.BleScannerHub
-import com.example.data.mesh.BleOffGridMeshHub
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
+import com.example.data.location.InertialNavSlamEngine
 import com.example.data.location.LocationProviderHub
+import com.example.data.mesh.BleOffGridMeshHub
+import com.example.data.mesh.PhysicalLayerModemEngine
+import com.example.data.science.NistSuiteResult
 import com.example.data.science.OfflineDiscoveryEngine
+import com.example.data.science.QuantumNistSuiteEngine
+import com.example.data.science.TelemetryObservation
+import com.example.data.science.UsbOtgScienceBridge
 import com.example.data.security.CctvLanScanner
+import com.example.data.security.CyberPhysicalForensicsEngine
+import com.example.data.security.CyberPhysicalForensicsState
 import com.example.data.security.StalkerPersistenceTracker
 import com.example.data.security.TargetLockHomingEngine
+import com.example.data.sensor.AcousticsResearchEngine
+import com.example.data.sensor.SeismoGeoPhysicsEngine
+import com.example.data.sensor.SeismoHvsrResult
 import com.example.data.sensor.SensorManagerHub
 import com.example.data.sensor.UltrasonicSonarEngine
 import com.example.data.spectrum.NearbySpectrumHub
@@ -108,6 +117,9 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.VoidBlack
 import java.util.Locale
 
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+
 class MainActivity : ComponentActivity() {
 
     private lateinit var sensorHub: SensorManagerHub
@@ -126,6 +138,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var spaceWeatherHub: SpaceWeatherHub
     private lateinit var bleOffGridMeshHub: BleOffGridMeshHub
     private lateinit var offlineDiscoveryEngine: OfflineDiscoveryEngine
+    private lateinit var usbOtgBridge: UsbOtgScienceBridge
+    private lateinit var physicalLayerModem: PhysicalLayerModemEngine
+    private lateinit var acousticsResearchEngine: AcousticsResearchEngine
+    private lateinit var inertialSlamEngine: InertialNavSlamEngine
+    private lateinit var cyberForensicsEngine: CyberPhysicalForensicsEngine
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -146,7 +163,17 @@ class MainActivity : ComponentActivity() {
         targetHomingEngine = TargetLockHomingEngine(applicationContext)
         spaceWeatherHub = SpaceWeatherHub()
         bleOffGridMeshHub = BleOffGridMeshHub(applicationContext)
+        bleHub.shouldSuppressClassicInquiry = {
+            bleGattProbeHub.reading.value.isConnecting ||
+                bleGattProbeHub.reading.value.isConnected ||
+                bleOffGridMeshHub.state.value.isMeshTabOpen
+        }
         offlineDiscoveryEngine = OfflineDiscoveryEngine()
+        usbOtgBridge = UsbOtgScienceBridge(applicationContext)
+        physicalLayerModem = PhysicalLayerModemEngine(applicationContext)
+        acousticsResearchEngine = AcousticsResearchEngine(applicationContext)
+        inertialSlamEngine = InertialNavSlamEngine()
+        cyberForensicsEngine = CyberPhysicalForensicsEngine()
 
         setContent {
             MyApplicationTheme {
@@ -166,7 +193,12 @@ class MainActivity : ComponentActivity() {
                     targetHomingEngine = targetHomingEngine,
                     spaceWeatherHub = spaceWeatherHub,
                     bleOffGridMeshHub = bleOffGridMeshHub,
-                    offlineDiscoveryEngine = offlineDiscoveryEngine
+                    offlineDiscoveryEngine = offlineDiscoveryEngine,
+                    usbOtgBridge = usbOtgBridge,
+                    physicalLayerModem = physicalLayerModem,
+                    acousticsResearchEngine = acousticsResearchEngine,
+                    inertialSlamEngine = inertialSlamEngine,
+                    cyberForensicsEngine = cyberForensicsEngine
                 )
             }
         }
@@ -182,6 +214,8 @@ class MainActivity : ComponentActivity() {
         bleGattProbeHub.disconnect()
         cctvLanScanner.stopScan()
         bleOffGridMeshHub.stop()
+        usbOtgBridge.stop()
+        physicalLayerModem.stopAll()
     }
 }
 
@@ -223,7 +257,12 @@ fun OmniSenseApp(
     targetHomingEngine: TargetLockHomingEngine,
     spaceWeatherHub: SpaceWeatherHub,
     bleOffGridMeshHub: BleOffGridMeshHub,
-    offlineDiscoveryEngine: OfflineDiscoveryEngine
+    offlineDiscoveryEngine: OfflineDiscoveryEngine,
+    usbOtgBridge: UsbOtgScienceBridge,
+    physicalLayerModem: PhysicalLayerModemEngine,
+    acousticsResearchEngine: AcousticsResearchEngine,
+    inertialSlamEngine: InertialNavSlamEngine,
+    cyberForensicsEngine: CyberPhysicalForensicsEngine
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -249,12 +288,22 @@ fun OmniSenseApp(
     val sindyResult by offlineDiscoveryEngine.result.collectAsStateWithLifecycle()
     val spaceWeatherState by spaceWeatherHub.state.collectAsStateWithLifecycle()
     val bleMeshState by bleOffGridMeshHub.state.collectAsStateWithLifecycle()
+    val usbState by usbOtgBridge.state.collectAsStateWithLifecycle()
+    val physicalModemState by physicalLayerModem.state.collectAsStateWithLifecycle()
+    val acousticsResult by acousticsResearchEngine.result.collectAsStateWithLifecycle()
+    val slamState by inertialSlamEngine.state.collectAsStateWithLifecycle()
     val savedMeshMessagesFlow = remember(bleOffGridMeshHub) {
         bleOffGridMeshHub.ensureSavedMessages(scope)
     }
     val savedMeshMessages by savedMeshMessagesFlow.collectAsStateWithLifecycle()
     var cosmicTickSec by remember { mutableStateOf(System.currentTimeMillis() / 1000L) }
     var discoveryBufferCount by remember { mutableStateOf(0) }
+    var discoveryObservations by remember { mutableStateOf<List<TelemetryObservation>>(emptyList()) }
+    var hvsrState by remember { mutableStateOf(SeismoHvsrResult()) }
+    var forensicsState by remember { mutableStateOf(CyberPhysicalForensicsState()) }
+    val nistResult = remember(trngState.debiasedBitsCount) {
+        QuantumNistSuiteEngine.evaluateBitStream(sensorHub.getDebiasedTrngBits())
+    }
 
     val cosmicTelemetry = remember(
         kinematicsData.latitude,
@@ -392,6 +441,10 @@ fun OmniSenseApp(
         permissionsLauncher.launch(permissions.toTypedArray())
     }
 
+    LaunchedEffect(envData.illuminanceLux) {
+        physicalLayerModem.feedPhotodiodeLux(envData.illuminanceLux)
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -402,6 +455,7 @@ fun OmniSenseApp(
                 spectrumHub.refreshNow()
                 locationHub.checkPermission()
                 sensorHub.refreshAcousticPermission()
+                usbOtgBridge.refreshDevices()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -418,6 +472,7 @@ fun OmniSenseApp(
         locationHub.start(scope)
         wifiAwareMeshHub.start(scope)
         bleOffGridMeshHub.start(scope)
+        usbOtgBridge.startMonitoring()
     }
 
     LaunchedEffect(currentTab) {
@@ -461,6 +516,29 @@ fun OmniSenseApp(
                 soundDb = env.soundLevelDb
             )
             discoveryBufferCount = offlineDiscoveryEngine.getBufferSize()
+            discoveryObservations = offlineDiscoveryEngine.getObservationsSnapshot()
+            inertialSlamEngine.recordState(
+                posX = kin.localPosXMeters,
+                posY = kin.localPosYMeters,
+                linearAccMag = kin.linearAccMag,
+                gyroMag = kin.angularVelocityMag,
+                magX = env.magX,
+                magY = env.magY,
+                magZ = env.magZ,
+                totalB = env.totalMagneticFieldUf
+            )
+            val (acc3, accSr) = sensorHub.getRecentAcc3Axis()
+            hvsrState = SeismoGeoPhysicsEngine.computeNakamuraHvsr(
+                axSamples = acc3.first,
+                aySamples = acc3.second,
+                azSamples = acc3.third,
+                sampleRateHz = accSr,
+                tempC = if (env.hasThermometer) env.ambientTempCelsius else env.batteryTempCelsius,
+                dewPointC = env.dewPointCelsius,
+                pressureHpa = env.pressureHpa
+            )
+            forensicsState = cyberForensicsEngine.evaluate(nearby, kin, env)
+
             targetHomingEngine.update(
                 devices = nearby,
                 phoneX = kin.localPosXMeters,
@@ -482,6 +560,8 @@ fun OmniSenseApp(
             bleGattProbeHub.disconnect()
             cctvLanScanner.stopScan()
             bleOffGridMeshHub.stop()
+            usbOtgBridge.stop()
+            physicalLayerModem.stopAll()
         }
     }
 
@@ -543,6 +623,8 @@ fun OmniSenseApp(
                     tacticalThreats = tacticalThreats,
                     cctvScanState = cctvScanState,
                     targetHomingState = targetHomingState,
+                    usbState = usbState,
+                    forensicsState = forensicsState,
                     hasCameraPermission = hasCameraPermission,
                     strings = strings,
                     language = currentLanguage,
@@ -584,6 +666,7 @@ fun OmniSenseApp(
                     },
                     onStartWifiMesh = { wifiAwareMeshHub.start(scope) },
                     onProbeBleGatt = { address, name -> bleGattProbeHub.probeDevice(address, name) },
+                    onPairBtDevice = { address, name -> bleGattProbeHub.pairAndInspectDevice(address, name) },
                     onDisconnectBleGatt = { bleGattProbeHub.disconnect() },
                     onStartCctvScan = {
                         val lanIps = allNearbyDevices.mapNotNull { it.ipAddress.takeIf { ip -> ip.isNotBlank() } }
@@ -610,6 +693,12 @@ fun OmniSenseApp(
                             putExtra(Intent.EXTRA_TEXT, report)
                         }
                         context.startActivity(Intent.createChooser(shareIntent, "Export Security Report"))
+                    },
+                    onRefreshUsb = { usbOtgBridge.refreshDevices() },
+                    onRequestUsbPermission = { devName -> usbOtgBridge.requestPermission(devName) },
+                    onToggleUsbStream = { devName ->
+                        if (usbState.isReadingStream) usbOtgBridge.stopStream()
+                        else usbOtgBridge.startBulkOrSerialRead(scope, devName)
                     }
                 )
 
@@ -617,6 +706,10 @@ fun OmniSenseApp(
                     meshState = bleMeshState,
                     savedMessages = savedMeshMessages,
                     kinematics = kinematicsData,
+                    physicalModemState = physicalModemState,
+                    micGranted = envData.micPermissionGranted,
+                    hasLightSensor = envData.hasLight,
+                    currentLux = envData.illuminanceLux,
                     language = currentLanguage,
                     onRequestPermissions = { requestAllSensorPermissions() },
                     onRequestEnableBluetooth = {
@@ -651,7 +744,12 @@ fun OmniSenseApp(
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
-                    }
+                    },
+                    onSelectModemBand = { physicalLayerModem.setBand(it) },
+                    onTransmitAcoustic = { physicalLayerModem.transmitAcousticPacket(scope, it) },
+                    onToggleAcousticRx = { physicalLayerModem.toggleAcousticRx(scope) },
+                    onTransmitLiFi = { physicalLayerModem.transmitLiFiMorse(scope, it) },
+                    onToggleLiFiRx = { physicalLayerModem.setLiFiRxEnabled(it, envData.illuminanceLux) }
                 )
 
                 OmniSenseTab.ENVIRONMENT -> EnvironmentScreen(
@@ -660,6 +758,8 @@ fun OmniSenseApp(
                     calibrationState = calibrationState,
                     sonarResult = sonarResult,
                     trngState = trngState,
+                    nistResult = nistResult,
+                    acousticsResult = acousticsResult,
                     hasCameraPermission = hasCameraPermission,
                     strings = strings,
                     language = currentLanguage,
@@ -675,6 +775,7 @@ fun OmniSenseApp(
                         val temp = if (envData.hasThermometer) envData.ambientTempCelsius else 22f
                         sonarEngine.triggerSonarPing(scope, temp)
                     },
+                    onCaptureAcousticsImpulse = { acousticsResearchEngine.captureImpulseAnalysis(scope) },
                     onResetTrng = { sensorHub.resetTrngEntropy() },
                     onRequestCameraPermission = {
                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
@@ -687,6 +788,9 @@ fun OmniSenseApp(
                     gnssMetrology = gnssMetrology,
                     cosmicTelemetry = cosmicTelemetry,
                     spaceWeatherState = spaceWeatherState,
+                    slamState = slamState,
+                    hvsrState = hvsrState,
+                    utcTickSec = cosmicTickSec,
                     baroAltitudeMeters = envData.barometricAltitudeMeters,
                     hasCameraPermission = hasCameraPermission,
                     strings = strings,
@@ -718,6 +822,9 @@ fun OmniSenseApp(
                     onResetTripStats = {
                         sensorHub.resetTripSpeedStats()
                     },
+                    onResetSlam = {
+                        inertialSlamEngine.reset()
+                    },
                     onTareTilt = { sensorHub.tareTilt() }
                 )
 
@@ -732,6 +839,7 @@ fun OmniSenseApp(
                     kinematics = kinematicsData,
                     blackBoxState = blackBoxState,
                     sindyResult = sindyResult,
+                    discoveryObservations = discoveryObservations,
                     discoveryBufferSize = discoveryBufferCount,
                     language = currentLanguage,
                     strings = strings,
@@ -743,6 +851,7 @@ fun OmniSenseApp(
                     onClearSindyBuffer = {
                         offlineDiscoveryEngine.clear()
                         discoveryBufferCount = 0
+                        discoveryObservations = emptyList()
                     }
                 )
             }

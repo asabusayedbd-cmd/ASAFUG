@@ -29,6 +29,7 @@ import com.example.data.physics.PhysicsCalculator
 import com.example.data.universe.UniversePhysicsEngine
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
+import com.example.ui.components.ComputationalPhysicsLabCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.StatChip
 import com.example.ui.theme.CyberCyan
@@ -519,6 +520,11 @@ fun PhysicsLabScreen(
                     )
                 }
             }
+        }
+
+        // 7. Interactive RK4 Chaotic Attractor, Driven Pendulum, Quantum Tunneling & 1D Heat PDE
+        item {
+            ComputationalPhysicsLabCard(isBangla = isBangla)
         }
 
         item {

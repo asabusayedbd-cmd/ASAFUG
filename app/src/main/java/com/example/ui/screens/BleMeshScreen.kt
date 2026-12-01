@@ -42,8 +42,11 @@ import com.example.data.mesh.SavedMeshMessageEntity
 import com.example.data.model.KinematicsData
 import com.example.i18n.AppLanguage
 import com.example.ui.components.FuturisticCard
+import com.example.data.mesh.AcousticModemBand
+import com.example.data.mesh.PhysicalModemState
 import com.example.ui.components.MeshReceiverAccepterCard
 import com.example.ui.components.MeshTransmitterSmsCard
+import com.example.ui.components.PhysicalLayerModemCard
 import com.example.ui.components.StatChip
 import com.example.ui.theme.BorderSubtle
 import com.example.ui.theme.CyberCyan
@@ -64,6 +67,10 @@ fun BleMeshScreen(
     meshState: BleMeshUiState,
     savedMessages: List<SavedMeshMessageEntity>,
     kinematics: KinematicsData,
+    physicalModemState: PhysicalModemState,
+    micGranted: Boolean,
+    hasLightSensor: Boolean,
+    currentLux: Float,
     language: AppLanguage,
     onRequestPermissions: () -> Unit,
     onRequestEnableBluetooth: () -> Unit,
@@ -81,6 +88,11 @@ fun BleMeshScreen(
     onBroadcastBle: (String, Boolean, Int) -> Unit,
     onStopBroadcast: () -> Unit,
     onSendCarrierSms: (String, String) -> Unit,
+    onSelectModemBand: (AcousticModemBand) -> Unit,
+    onTransmitAcoustic: (String) -> Unit,
+    onToggleAcousticRx: () -> Unit,
+    onTransmitLiFi: (String) -> Unit,
+    onToggleLiFiRx: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -231,6 +243,27 @@ fun BleMeshScreen(
             }
         }
 
+        if (!meshState.isLocationServiceEnabled) {
+            item {
+                FuturisticCard(
+                    title = if (isBangla) "Location (GPS) সুইচ বন্ধ রয়েছে" else "LOCATION SERVICE IS OFF",
+                    badgeText = "LOC OFF",
+                    badgeColor = ElectricAmber,
+                    borderColor = ElectricAmber
+                ) {
+                    Text(
+                        text = if (isBangla) {
+                            "অনেক ফোনে BLE স্ক্যান ও কাছের পিয়ার খুঁজতে ফোনের Location সুইচ চালু থাকা জরুরি।"
+                        } else {
+                            "Many Android versions require system Location to be ON for BLE peer discovery."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+
         // Two-Part Split Switcher (Both / Part 1 Receiver+Accepter / Part 2 Sender+SMS)
         item {
             Row(
@@ -290,6 +323,21 @@ fun BleMeshScreen(
                     onClearAllSaved = onClearAllSaved
                 )
             }
+        }
+
+        item {
+            PhysicalLayerModemCard(
+                modemState = physicalModemState,
+                micGranted = micGranted,
+                hasLightSensor = hasLightSensor,
+                currentLux = currentLux,
+                isBangla = isBangla,
+                onSelectBand = onSelectModemBand,
+                onTransmitAcoustic = onTransmitAcoustic,
+                onToggleAcousticRx = onToggleAcousticRx,
+                onTransmitLiFi = onTransmitLiFi,
+                onToggleLiFiRx = onToggleLiFiRx
+            )
         }
 
         item { Spacer(modifier = Modifier.height(16.dp)) }

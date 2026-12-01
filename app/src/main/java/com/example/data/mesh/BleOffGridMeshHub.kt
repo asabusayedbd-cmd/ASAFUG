@@ -20,7 +20,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import android.provider.Settings
+import android.location.LocationManager
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,6 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -74,6 +78,7 @@ data class BleMeshUiState(
     val isBluetoothEnabled: Boolean = false,
     val hasScanPermission: Boolean = false,
     val hasAdvertisePermission: Boolean = false,
+    val isLocationServiceEnabled: Boolean = true,
     val supportsCodedPhy: Boolean = false,
     val supportsExtendedAdv: Boolean = false,
     val selectedProfile: BleRangeProfile = BleRangeProfile.HYBRID_AUTO,
@@ -128,6 +133,10 @@ class BleOffGridMeshHub(private val context: Context) {
     private var advertiser: BluetoothLeAdvertiser? = null
     private var activeLegacyCallback: AdvertiseCallback? = null
     private var activeAdvSetCallback: AdvertisingSetCallback? = null
+    private val advMutex = Mutex()
+
+    @Volatile
+    private var forceLegacyBleScanOnly: Boolean = false
 
     private var hubScope: CoroutineScope? = null
     private var loopJob: Job? = null
@@ -247,10 +256,18 @@ class BleOffGridMeshHub(private val context: Context) {
             } catch (_: Exception) { false }
         } else false
 
+        val locEnabled = try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm != null) LocationManagerCompat.isLocationEnabled(lm) else true
+        } catch (_: Exception) {
+            true
+        }
+
         _state.value = _state.value.copy(
             isBluetoothEnabled = btOn,
             hasScanPermission = scanPerm,
             hasAdvertisePermission = advPerm,
+            isLocationServiceEnabled = locEnabled,
             supportsCodedPhy = coded,
             supportsExtendedAdv = ext
         )
@@ -459,10 +476,10 @@ class BleOffGridMeshHub(private val context: Context) {
 
     private fun emitSinglePresenceBurst() {
         hubScope?.launch(Dispatchers.Default) {
-            if (_state.value.isTransmitting) return@launch
+            if (_state.value.isTransmitting || advMutex.isLocked) return@launch
             val bytes = buildPresenceBytes()
-            transmitSingleSlot(bytes, preferCoded = false, holdMs = 220L)
-            stopAdvertisingInternal()
+            transmitSingleSlot(bytes, preferCoded = false, holdMs = 200L)
+            stopAdvertisingWithLock()
         }
     }
 
@@ -480,50 +497,79 @@ class BleOffGridMeshHub(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private suspend fun transmitSingleSlot(payload: ByteArray, preferCoded: Boolean, holdMs: Long) {
-        val adapter = bluetoothAdapter ?: return
-        if (!adapter.isEnabled || !_state.value.hasAdvertisePermission) return
-        advertiser = adapter.bluetoothLeAdvertiser ?: return
-        stopAdvertisingInternal()
+        advMutex.withLock {
+            val adapter = bluetoothAdapter ?: return
+            if (!adapter.isEnabled || !_state.value.hasAdvertisePermission) return
+            advertiser = adapter.bluetoothLeAdvertiser ?: run {
+                _state.value = _state.value.copy(txStatusLabel = "NO_BLE_ADVERTISER_HW")
+                return
+            }
+            stopAdvertisingInternal()
+            delay(25L) // Let Android Bluetooth HAL release previous advertiser handle cleanly
 
-        val advData = AdvertiseData.Builder()
-            .setIncludeDeviceName(false)
-            .setIncludeTxPowerLevel(false)
-            .addServiceData(meshServiceUuid, payload)
-            .build()
+            val advData = AdvertiseData.Builder()
+                .setIncludeDeviceName(false)
+                .setIncludeTxPowerLevel(false)
+                .addServiceData(meshServiceUuid, payload)
+                .build()
 
-        if (preferCoded && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            adapter.isLeCodedPhySupported && adapter.isLeExtendedAdvertisingSupported
-        ) {
-            try {
-                val params = AdvertisingSetParameters.Builder()
-                    .setLegacyMode(false)
-                    .setConnectable(false)
-                    .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
-                    .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
-                    .setPrimaryPhy(BluetoothDevice.PHY_LE_CODED)
-                    .setSecondaryPhy(BluetoothDevice.PHY_LE_CODED)
-                    .build()
-                val cb = object : AdvertisingSetCallback() {
-                    override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {}
+            var startedExtended = false
+            if (preferCoded && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                adapter.isLeCodedPhySupported && adapter.isLeExtendedAdvertisingSupported
+            ) {
+                try {
+                    val params = AdvertisingSetParameters.Builder()
+                        .setLegacyMode(false)
+                        .setConnectable(false)
+                        .setInterval(AdvertisingSetParameters.INTERVAL_LOW)
+                        .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
+                        .setPrimaryPhy(BluetoothDevice.PHY_LE_CODED)
+                        .setSecondaryPhy(BluetoothDevice.PHY_LE_CODED)
+                        .build()
+                    val cb = object : AdvertisingSetCallback() {
+                        override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+                            if (status != AdvertisingSetCallback.ADVERTISE_SUCCESS) {
+                                _state.value = _state.value.copy(txStatusLabel = "CODED_TX_ERR_$status")
+                            }
+                        }
+                    }
+                    activeAdvSetCallback = cb
+                    advertiser?.startAdvertisingSet(params, advData, null, null, null, cb)
+                    startedExtended = true
+                } catch (_: Exception) {
+                    activeAdvSetCallback = null
                 }
-                activeAdvSetCallback = cb
-                advertiser?.startAdvertisingSet(params, advData, null, null, null, cb)
-            } catch (_: Exception) {}
-        } else {
-            try {
-                val settings = AdvertiseSettings.Builder()
-                    .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                    .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
-                    .setConnectable(false)
-                    .setTimeout(0)
-                    .build()
-                val cb = object : AdvertiseCallback() {}
-                activeLegacyCallback = cb
-                advertiser?.startAdvertising(settings, advData, cb)
-            } catch (_: Exception) {}
-        }
+            }
 
-        delay(holdMs)
+            if (!startedExtended) {
+                try {
+                    val settings = AdvertiseSettings.Builder()
+                        .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                        .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_HIGH)
+                        .setConnectable(false)
+                        .setTimeout(0)
+                        .build()
+                    val cb = object : AdvertiseCallback() {
+                        override fun onStartFailure(errorCode: Int) {
+                            _state.value = _state.value.copy(txStatusLabel = "ADV_ERR_$errorCode")
+                        }
+                    }
+                    activeLegacyCallback = cb
+                    advertiser?.startAdvertising(settings, advData, cb)
+                } catch (e: Exception) {
+                    activeLegacyCallback = null
+                    _state.value = _state.value.copy(txStatusLabel = "ADV_EX_${e.javaClass.simpleName}")
+                }
+            }
+
+            delay(holdMs)
+        }
+    }
+
+    private suspend fun stopAdvertisingWithLock() {
+        advMutex.withLock {
+            stopAdvertisingInternal()
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -546,9 +592,16 @@ class BleOffGridMeshHub(private val context: Context) {
         if (!adapter.isEnabled || !_state.value.hasScanPermission || scanCallback != null) return
         try {
             scanner = adapter.bluetoothLeScanner
+            if (scanner == null) {
+                _state.value = _state.value.copy(isScanningAir = false, txStatusLabel = "NO_BLE_SCANNER")
+                return
+            }
             val settingsBuilder = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && adapter.isLeExtendedAdvertisingSupported) {
+            if (!forceLegacyBleScanOnly &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                adapter.isLeExtendedAdvertisingSupported
+            ) {
                 settingsBuilder.setLegacy(false)
                 settingsBuilder.setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
             }
@@ -561,6 +614,19 @@ class BleOffGridMeshHub(private val context: Context) {
                 override fun onBatchScanResults(results: MutableList<ScanResult>?) {
                     results?.forEach { handleScanResult(it) }
                 }
+
+                override fun onScanFailed(errorCode: Int) {
+                    if (errorCode != SCAN_FAILED_ALREADY_STARTED) {
+                        scanCallback = null
+                        _state.value = _state.value.copy(isScanningAir = false)
+                        if (!forceLegacyBleScanOnly) {
+                            forceLegacyBleScanOnly = true
+                            startScanningInternal()
+                        } else {
+                            _state.value = _state.value.copy(txStatusLabel = "MESH_SCAN_ERR_$errorCode")
+                        }
+                    }
+                }
             }
             scanCallback = cb
             scanner?.startScan(null, settingsBuilder.build(), cb)
@@ -568,6 +634,10 @@ class BleOffGridMeshHub(private val context: Context) {
         } catch (_: Exception) {
             scanCallback = null
             _state.value = _state.value.copy(isScanningAir = false)
+            if (!forceLegacyBleScanOnly) {
+                forceLegacyBleScanOnly = true
+                startScanningInternal()
+            }
         }
     }
 

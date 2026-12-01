@@ -49,9 +49,11 @@ import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
 import com.example.data.science.DiscoveryTargetChannel
 import com.example.data.science.SindyDiscoveryResult
+import com.example.data.science.TelemetryObservation
 import com.example.data.telemetry.BlackBoxState
 import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
+import com.example.ui.components.ChaosComplexityCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.OscilloscopeGraph
 import com.example.ui.components.SindyDiscoveryLabCard
@@ -77,6 +79,7 @@ fun TelemetryScreen(
     kinematics: KinematicsData,
     blackBoxState: BlackBoxState,
     sindyResult: SindyDiscoveryResult,
+    discoveryObservations: List<TelemetryObservation>,
     discoveryBufferSize: Int,
     language: AppLanguage,
     strings: UiStrings,
@@ -291,6 +294,14 @@ fun TelemetryScreen(
                 isBangla = isBangla,
                 onRunDiscovery = onRunSindyDiscovery,
                 onClearBuffer = onClearSindyBuffer
+            )
+        }
+
+        // Nonlinear Chaos, Sample Entropy, Hurst Exponent & Hjorth Complexity
+        item {
+            ChaosComplexityCard(
+                observations = discoveryObservations,
+                isBangla = isBangla
             )
         }
 

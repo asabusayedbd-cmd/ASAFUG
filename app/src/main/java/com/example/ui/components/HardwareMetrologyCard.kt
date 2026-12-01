@@ -269,6 +269,11 @@ fun HardwareMetrologyCard(
                         }, mainExecutor)
                         previewView
                     },
+                    onRelease = {
+                        try {
+                            ProcessCameraProvider.getInstance(context).get().unbindAll()
+                        } catch (_: Exception) {}
+                    },
                     modifier = Modifier.size(1.dp)
                 )
 

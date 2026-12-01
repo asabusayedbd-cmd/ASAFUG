@@ -1,0 +1,140 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.example.data.science.ChaosComplexityEngine
+import com.example.data.science.DiscoveryTargetChannel
+import com.example.data.science.TelemetryObservation
+import com.example.ui.theme.CyberCyan
+import com.example.ui.theme.ElectricAmber
+import com.example.ui.theme.NeonEmerald
+import com.example.ui.theme.PlasmaMagenta
+import com.example.ui.theme.QuantumViolet
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextSecondary
+import java.util.Locale
+
+@Composable
+fun ChaosComplexityCard(
+    observations: List<TelemetryObservation>,
+    isBangla: Boolean
+) {
+    var selectedChannel by remember { mutableStateOf(DiscoveryTargetChannel.MAGNETIC) }
+
+    val res = remember(observations.size, selectedChannel) {
+        val series = DoubleArray(observations.size) { idx ->
+            val o = observations[idx]
+            when (selectedChannel) {
+                DiscoveryTargetChannel.PRESSURE -> o.pressureHpa
+                DiscoveryTargetChannel.MAGNETIC -> o.magUt
+                DiscoveryTargetChannel.VERTICAL_ACC -> o.accMagMps2
+                DiscoveryTargetChannel.THERMAL -> o.batteryTempC
+            }
+        }
+        ChaosComplexityEngine.analyzeSeries(series)
+    }
+
+    FuturisticCard(
+        title = if (isBangla) {
+            "নন-লিনিয়ার ক্যাওস, হার্স্ট সূচক (H) ও নমুনা এন্ট্রপি"
+        } else {
+            "NONLINEAR CHAOS, HURST EXPONENT & SAMP-EN"
+        },
+        badgeText = "H=${String.format(Locale.US, "%.2f", res.hurstExponent)}",
+        badgeColor = QuantumViolet
+    ) {
+        Text(
+            text = if (isBangla) res.regimeBn else res.regimeEn,
+            style = MaterialTheme.typography.bodySmall,
+            color = NeonEmerald
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                DiscoveryTargetChannel.MAGNETIC to (if (isBangla) "চৌম্বক" else "Mag"),
+                DiscoveryTargetChannel.VERTICAL_ACC to (if (isBangla) "কম্পন" else "Acc"),
+                DiscoveryTargetChannel.PRESSURE to (if (isBangla) "বায়ুচাপ" else "Baro")
+            ).forEach { (ch, label) ->
+                FilterChip(
+                    selected = selectedChannel == ch,
+                    onClick = { selectedChannel = ch },
+                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = QuantumViolet.copy(alpha = 0.25f),
+                        selectedLabelColor = QuantumViolet
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatChip(
+                label = "Sample Entropy",
+                value = String.format(Locale.US, "%.3f", res.sampleEntropy),
+                unit = "",
+                color = CyberCyan,
+                modifier = Modifier.weight(1f)
+            )
+            StatChip(
+                label = "Hurst R/S (H)",
+                value = String.format(Locale.US, "%.3f", res.hurstExponent),
+                unit = "",
+                color = ElectricAmber,
+                modifier = Modifier.weight(1f)
+            )
+            StatChip(
+                label = "Lyapunov λ₁",
+                value = String.format(Locale.US, "%+.3f", res.lyapunovProxy),
+                unit = "",
+                color = PlasmaMagenta,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatChip(
+                label = "Hjorth Mobility",
+                value = String.format(Locale.US, "%.3f", res.hjorthMobility),
+                unit = "",
+                color = NeonEmerald,
+                modifier = Modifier.weight(1f)
+            )
+            StatChip(
+                label = "Hjorth Complexity",
+                value = String.format(Locale.US, "%.3f", res.hjorthComplexity),
+                unit = "",
+                color = CyberCyan,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (isBangla) {
+                "নমুনা বাফার: ${res.sampleCount} ফ্রেম • H>0.5 দীর্ঘ-স্মৃতি প্রবণতা, λ₁>0 ক্যাওটিক বিচ্যুতি নির্দেশ করে।"
+            } else {
+                "Buffer: ${res.sampleCount} epochs • H>0.5 indicates persistence, λ₁>0 indicates chaotic trajectory divergence."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted
+        )
+    }
+}

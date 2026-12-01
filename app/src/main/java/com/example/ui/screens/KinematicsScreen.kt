@@ -27,9 +27,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.location.GnssSatellitePoint
+import com.example.data.location.InertialSlamState
 import com.example.data.model.KinematicsData
 import com.example.data.physics.PhysicsCalculator
 import com.example.data.science.GnssMetrologyState
+import com.example.data.sensor.SeismoHvsrResult
 import com.example.data.universe.CosmicTelemetrySnapshot
 import com.example.data.universe.SpaceWeatherState
 import com.example.i18n.AppLanguage
@@ -40,6 +42,9 @@ import com.example.ui.components.CosmicUniverseCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.GForceBallView
 import com.example.ui.components.GnssMetrologyCard
+import com.example.ui.components.InertialNavSlamCard
+import com.example.ui.components.SeismoGeoPhysicsCard
+import com.example.ui.components.Sgp4SatelliteCard
 import com.example.ui.components.SpeedometerView
 import com.example.ui.components.StatChip
 import com.example.ui.components.StatsSummaryRow
@@ -61,6 +66,9 @@ fun KinematicsScreen(
     gnssMetrology: GnssMetrologyState,
     cosmicTelemetry: CosmicTelemetrySnapshot,
     spaceWeatherState: SpaceWeatherState,
+    slamState: InertialSlamState,
+    hvsrState: SeismoHvsrResult,
+    utcTickSec: Long,
     baroAltitudeMeters: Float,
     hasCameraPermission: Boolean,
     strings: UiStrings,
@@ -70,6 +78,7 @@ fun KinematicsScreen(
     onRefreshSpaceWeather: () -> Unit,
     onRequestCameraPermission: () -> Unit,
     onResetTripStats: () -> Unit,
+    onResetSlam: () -> Unit,
     onTareTilt: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -647,7 +656,33 @@ fun KinematicsScreen(
             )
         }
 
-        // 9. Dark-Frame CMOS Cosmic-Ray Muon / Ionizing Particle Counter
+        // 9. 3-Axis Nakamura HVSR Geophysics & LCL Cloud Base
+        item {
+            SeismoGeoPhysicsCard(
+                hvsr = hvsrState,
+                isBangla = isBangla
+            )
+        }
+
+        // 10. ZUPT Inertial Odometry & 2D Magnetic Fingerprinting SLAM
+        item {
+            InertialNavSlamCard(
+                slamState = slamState,
+                isBangla = isBangla,
+                onResetSlam = onResetSlam
+            )
+        }
+
+        // 11. Offline SGP4 Satellite Pass & RF Doppler Propagator
+        item {
+            Sgp4SatelliteCard(
+                kinematics = kinematics,
+                utcTickSec = utcTickSec,
+                isBangla = isBangla
+            )
+        }
+
+        // 12. Dark-Frame CMOS Cosmic-Ray Muon / Ionizing Particle Counter
         item {
             CosmicMuonDetectorCard(
                 hasCameraPermission = hasCameraPermission,

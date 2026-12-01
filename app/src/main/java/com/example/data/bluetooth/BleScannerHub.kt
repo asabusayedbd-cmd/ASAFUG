@@ -82,6 +82,12 @@ class BleScannerHub(private val context: Context) {
     @Volatile
     private var lastClassicBurstMs: Long = 0L
 
+    @Volatile
+    var shouldSuppressClassicInquiry: () -> Boolean = { false }
+
+    @Volatile
+    private var forceLegacyBleScanOnly: Boolean = false
+
     private var scanCallback: ScanCallback? = null
     private var classicReceiver: BroadcastReceiver? = null
     private var stateReceiver: BroadcastReceiver? = null
@@ -114,6 +120,8 @@ class BleScannerHub(private val context: Context) {
     fun checkPermissions(): Boolean {
         val scanGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) ==
                 PackageManager.PERMISSION_GRANTED
         } else {
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -155,8 +163,8 @@ class BleScannerHub(private val context: Context) {
                     collectConnectedBleDevices()
                 }
 
-                // Staggered Classic BT BR/EDR inquiry every ~36s (never immediately at t=0 so BLE isn't starved)
-                if (permOk && btOn && tick >= 2 && (now - lastClassicBurstMs) > 36_000L) {
+                // Staggered Classic BT BR/EDR inquiry every ~36s (suppressed while GATT or BLE Mesh is active!)
+                if (permOk && btOn && tick >= 2 && (now - lastClassicBurstMs) > 36_000L && !shouldSuppressClassicInquiry()) {
                     triggerClassicDiscoveryBurst()
                 }
 
@@ -189,7 +197,9 @@ class BleScannerHub(private val context: Context) {
             startScanning()
         }
         collectConnectedBleDevices()
-        triggerClassicDiscoveryBurst(force = true)
+        if (!shouldSuppressClassicInquiry()) {
+            triggerClassicDiscoveryBurst(force = true)
+        }
     }
 
     fun stop() {
@@ -210,6 +220,7 @@ class BleScannerHub(private val context: Context) {
                     _isBluetoothEnabled.value = (state == BluetoothAdapter.STATE_ON)
                     if (state == BluetoothAdapter.STATE_ON) {
                         _scanErrorNote.value = ""
+                        forceLegacyBleScanOnly = false
                         startScanning()
                     } else if (state == BluetoothAdapter.STATE_OFF) {
                         stopScanning()
@@ -218,7 +229,12 @@ class BleScannerHub(private val context: Context) {
             }
         }
         try {
-            context.registerReceiver(stateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+            ContextCompat.registerReceiver(
+                context,
+                stateReceiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED
+            )
         } catch (_: Exception) {}
     }
 
@@ -277,7 +293,10 @@ class BleScannerHub(private val context: Context) {
                 .setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
                 .setReportDelay(0L)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bluetoothAdapter.isLeExtendedAdvertisingSupported) {
+            if (!forceLegacyBleScanOnly &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                bluetoothAdapter.isLeExtendedAdvertisingSupported
+            ) {
                 settingsBuilder.setLegacy(false)
                 settingsBuilder.setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
             }
@@ -295,7 +314,14 @@ class BleScannerHub(private val context: Context) {
                     if (errorCode != SCAN_FAILED_ALREADY_STARTED) {
                         scanCallback = null
                         _isScanning.value = false
-                        _scanErrorNote.value = "BLE_SCAN_ERR_$errorCode"
+                        // Auto-fallback to universal Legacy BLE scan if extended PHY HAL rejects settings
+                        if (!forceLegacyBleScanOnly) {
+                            forceLegacyBleScanOnly = true
+                            _scanErrorNote.value = ""
+                            startScanning()
+                        } else {
+                            _scanErrorNote.value = "BLE_SCAN_ERR_$errorCode"
+                        }
                     }
                 }
             }
@@ -308,7 +334,12 @@ class BleScannerHub(private val context: Context) {
         } catch (e: Exception) {
             scanCallback = null
             _isScanning.value = false
-            _scanErrorNote.value = e.javaClass.simpleName
+            if (!forceLegacyBleScanOnly) {
+                forceLegacyBleScanOnly = true
+                startScanning()
+            } else {
+                _scanErrorNote.value = e.javaClass.simpleName
+            }
         }
 
         collectConnectedBleDevices()
@@ -316,7 +347,7 @@ class BleScannerHub(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun triggerClassicDiscoveryBurst(force: Boolean = false) {
-        if (!hasConnectPermission() || bluetoothAdapter == null || !bluetoothAdapter.isEnabled) return
+        if (!hasConnectPermission() || bluetoothAdapter == null || !bluetoothAdapter.isEnabled || shouldSuppressClassicInquiry()) return
         val now = System.currentTimeMillis()
         if (!force && (now - lastClassicBurstMs) < 30_000L) return
         lastClassicBurstMs = now
@@ -355,7 +386,12 @@ class BleScannerHub(private val context: Context) {
                         }
                     }
                 }
-                context.registerReceiver(classicReceiver, IntentFilter(BluetoothDevice.ACTION_FOUND))
+                ContextCompat.registerReceiver(
+                    context,
+                    classicReceiver,
+                    IntentFilter(BluetoothDevice.ACTION_FOUND),
+                    ContextCompat.RECEIVER_EXPORTED
+                )
             }
 
             if (bluetoothAdapter.isDiscovering) {
@@ -381,54 +417,80 @@ class BleScannerHub(private val context: Context) {
     private fun collectConnectedBleDevices() {
         if (!hasConnectPermission() || bluetoothManager == null || bluetoothAdapter?.isEnabled != true) return
         try {
-            val connected = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT)
-            val now = System.currentTimeMillis()
-            var added = false
-            for (dev in connected) {
-                val addr = dev.address ?: continue
-                // Only insert if not already tracked with live RSSI from BLE advertisements
-                val existing = deviceMap[addr]
-                if (existing == null || (!existing.hasSignalMetrics)) {
-                    val devName = try {
-                        dev.name?.takeIf { it.isNotBlank() } ?: "Connected BLE ${addr.takeLast(5)}"
-                    } catch (_: Exception) {
-                        "Connected BLE ${addr.takeLast(5)}"
-                    }
-                    val ouiMatch = com.example.data.security.OuiVendorDatabase.lookupMac(addr)
-                    deviceMap[addr] = BleDevicePhysics(
-                        address = addr,
-                        name = devName,
-                        transportType = "BLE Connected",
-                        category = DeviceCategory.BLE,
-                        frequencyMhz = 2440f,
-                        channelInfo = "Active GATT Link",
-                        manufacturerOrSpec = ouiMatch?.vendorName ?: "Connected Peripheral",
-                        hasSignalMetrics = false,
-                        rawRssi = 0,
-                        filteredRssi = 0f,
-                        txPower = _rfConfig.value.referenceTxPower,
-                        pathLossExponent = _rfConfig.value.pathLossExponent,
-                        estimatedDistanceMeters = 1.0f,
-                        minDistanceMeters = 0.5f,
-                        maxDistanceMeters = 2.0f,
-                        sphericalWaveAreaM2 = 0f,
-                        circularFootprintAreaM2 = 0f,
-                        uncertaintyRingAreaM2 = 0f,
-                        spatialVolumeM3 = 0f,
-                        powerFluxDensityUwM2 = 0f,
-                        electricFieldMvM = 0f,
-                        fresnelZoneRadiusMeters = 0f,
-                        fsplDb = 0f,
-                        rawBearingDegrees = null,
-                        isBearingCalibrated = false,
-                        lastSeenTimestampMs = now,
-                        vendorOuiName = ouiMatch?.vendorName.orEmpty()
-                    )
-                    added = true
+            val gattDevs = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT)
+            val gattServerDevs = bluetoothManager.getConnectedDevices(BluetoothProfile.GATT_SERVER)
+            insertConnectedProfileDevices(gattDevs, isClassicAudio = false)
+            insertConnectedProfileDevices(gattServerDevs, isClassicAudio = false)
+
+            // Also inspect active connected Classic Bluetooth Audio (A2DP / HFP) links
+            for (profile in listOf(BluetoothProfile.A2DP, BluetoothProfile.HEADSET)) {
+                if (bluetoothAdapter.getProfileConnectionState(profile) == BluetoothAdapter.STATE_CONNECTED) {
+                    bluetoothAdapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                        override fun onServiceConnected(p: Int, proxy: BluetoothProfile) {
+                            try {
+                                insertConnectedProfileDevices(proxy.connectedDevices, isClassicAudio = true)
+                            } catch (_: Exception) {
+                            } finally {
+                                bluetoothAdapter.closeProfileProxy(p, proxy)
+                            }
+                        }
+
+                        override fun onServiceDisconnected(p: Int) {}
+                    }, profile)
                 }
             }
-            if (added) emitDevices()
         } catch (_: Exception) {}
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun insertConnectedProfileDevices(connected: List<BluetoothDevice>, isClassicAudio: Boolean) {
+        val now = System.currentTimeMillis()
+        var added = false
+        for (dev in connected) {
+            val addr = dev.address ?: continue
+            val existing = deviceMap[addr]
+            if (existing == null || !existing.hasSignalMetrics) {
+                val devName = try {
+                    dev.name?.takeIf { it.isNotBlank() }
+                        ?: if (isClassicAudio) "BT Audio ${addr.takeLast(5)}" else "Connected BLE ${addr.takeLast(5)}"
+                } catch (_: Exception) {
+                    "Connected BT ${addr.takeLast(5)}"
+                }
+                val ouiMatch = com.example.data.security.OuiVendorDatabase.lookupMac(addr)
+                deviceMap[addr] = BleDevicePhysics(
+                    address = addr,
+                    name = devName,
+                    transportType = if (isClassicAudio) "CLASSIC Connected" else "BLE Connected",
+                    category = if (isClassicAudio) DeviceCategory.CLASSIC_BT else DeviceCategory.BLE,
+                    frequencyMhz = 2440f,
+                    channelInfo = if (isClassicAudio) "Active A2DP/HFP Audio" else "Active GATT Link",
+                    manufacturerOrSpec = ouiMatch?.vendorName
+                        ?: if (isClassicAudio) "Connected BT Audio" else "Connected Peripheral",
+                    hasSignalMetrics = false,
+                    rawRssi = 0,
+                    filteredRssi = 0f,
+                    txPower = _rfConfig.value.referenceTxPower,
+                    pathLossExponent = _rfConfig.value.pathLossExponent,
+                    estimatedDistanceMeters = 1.0f,
+                    minDistanceMeters = 0.5f,
+                    maxDistanceMeters = 2.0f,
+                    sphericalWaveAreaM2 = 0f,
+                    circularFootprintAreaM2 = 0f,
+                    uncertaintyRingAreaM2 = 0f,
+                    spatialVolumeM3 = 0f,
+                    powerFluxDensityUwM2 = 0f,
+                    electricFieldMvM = 0f,
+                    fresnelZoneRadiusMeters = 0f,
+                    fsplDb = 0f,
+                    rawBearingDegrees = null,
+                    isBearingCalibrated = false,
+                    lastSeenTimestampMs = now,
+                    vendorOuiName = ouiMatch?.vendorName.orEmpty()
+                )
+                added = true
+            }
+        }
+        if (added) emitDevices()
     }
 
     @SuppressLint("MissingPermission")

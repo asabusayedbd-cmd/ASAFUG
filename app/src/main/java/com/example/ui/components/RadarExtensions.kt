@@ -144,6 +144,7 @@ fun BleGattProbeCard(
     gattReading: GattProbeReading,
     isBangla: Boolean,
     strings: UiStrings,
+    onRetryConnect: (() -> Unit)? = null,
     onDisconnect: () -> Unit
 ) {
     if (gattReading.targetAddress.isBlank() && gattReading.statusNote.isBlank()) return
@@ -167,26 +168,52 @@ fun BleGattProbeCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = gattReading.targetName.ifBlank { gattReading.targetAddress },
+                    text = gattReading.deviceGapName?.takeIf { it.isNotBlank() }
+                        ?: gattReading.targetName.ifBlank { gattReading.targetAddress },
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary
                 )
+                val metaParts = listOfNotNull(
+                    gattReading.bondStateLabel.takeIf { it.isNotBlank() },
+                    gattReading.liveRssiDbm?.let { "$it dBm" },
+                    gattReading.manufacturerName?.takeIf { it.isNotBlank() },
+                    gattReading.modelNumber?.takeIf { it.isNotBlank() }
+                )
+                if (metaParts.isNotEmpty()) {
+                    Text(
+                        text = metaParts.joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ElectricAmber
+                    )
+                }
                 if (gattReading.serviceSummary.isNotBlank()) {
                     Text(
-                        text = if (isBangla) "GATT সার্ভিস: ${gattReading.serviceSummary}" else "GATT UUIDs: ${gattReading.serviceSummary}",
+                        text = if (isBangla) "সার্ভিস UUID: ${gattReading.serviceSummary}" else "Service UUIDs: ${gattReading.serviceSummary}",
                         style = MaterialTheme.typography.bodySmall,
                         color = CyberCyan
                     )
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Button(
-                onClick = onDisconnect,
-                colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = LaserCrimson),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("gatt_disconnect_btn")
-            ) {
-                Text(strings.gattDisconnectBtn, style = MaterialTheme.typography.labelSmall)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.End) {
+                if (!gattReading.isConnected && !gattReading.isConnecting && onRetryConnect != null && gattReading.targetAddress.isNotBlank()) {
+                    Button(
+                        onClick = onRetryConnect,
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan.copy(alpha = 0.2f), contentColor = CyberCyan),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("gatt_retry_btn")
+                    ) {
+                        Text(if (isBangla) "আবার চেষ্টা" else "RETRY", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Button(
+                    onClick = onDisconnect,
+                    colors = ButtonDefaults.buttonColors(containerColor = SurfaceElevated, contentColor = LaserCrimson),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.testTag("gatt_disconnect_btn")
+                ) {
+                    Text(strings.gattDisconnectBtn, style = MaterialTheme.typography.labelSmall)
+                }
             }
         }
 

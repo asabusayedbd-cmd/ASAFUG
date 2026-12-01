@@ -55,6 +55,8 @@ import com.example.data.model.DeviceCategory
 import com.example.data.model.EnvironmentalData
 import com.example.data.model.KinematicsData
 import com.example.data.model.RfEnvironmentConfig
+import com.example.data.science.UsbOtgBridgeState
+import com.example.data.security.CyberPhysicalForensicsState
 import com.example.data.security.CctvScanState
 import com.example.data.security.TargetHomingState
 import com.example.data.spectrum.ClassifiedThreatItem
@@ -66,6 +68,7 @@ import com.example.i18n.AppLanguage
 import com.example.i18n.UiStrings
 import com.example.ui.components.BleGattProbeCard
 import com.example.ui.components.CctvScannerCard
+import com.example.ui.components.CyberPhysicalForensicsCard
 import com.example.ui.components.FuturisticCard
 import com.example.ui.components.OpticalGlintCard
 import com.example.ui.components.RadarScopeView
@@ -73,6 +76,7 @@ import com.example.ui.components.SpatialHeatmapView
 import com.example.ui.components.StatChip
 import com.example.ui.components.TacticalThreatRadarCard
 import com.example.ui.components.TargetHomingCard
+import com.example.ui.components.UsbOtgScienceCard
 import com.example.ui.components.WifiAwareMeshCard
 import com.example.ui.components.WifiChannelAnalyzerCard
 import com.example.ui.theme.BorderSubtle
@@ -114,6 +118,8 @@ fun RadarScreen(
     tacticalThreats: List<ClassifiedThreatItem>,
     cctvScanState: CctvScanState,
     targetHomingState: TargetHomingState,
+    usbState: UsbOtgBridgeState,
+    forensicsState: CyberPhysicalForensicsState,
     hasCameraPermission: Boolean,
     strings: UiStrings,
     language: AppLanguage,
@@ -127,6 +133,7 @@ fun RadarScreen(
     onExportHeatmapGeoJson: () -> Unit,
     onStartWifiMesh: () -> Unit,
     onProbeBleGatt: (String, String) -> Unit,
+    onPairBtDevice: (String, String) -> Unit,
     onDisconnectBleGatt: () -> Unit,
     onStartCctvScan: () -> Unit,
     onStopCctvScan: () -> Unit,
@@ -135,6 +142,9 @@ fun RadarScreen(
     onClearTargetLock: () -> Unit,
     onRequestCameraPermission: () -> Unit,
     onExportSecurityLog: () -> Unit,
+    onRefreshUsb: () -> Unit,
+    onRequestUsbPermission: (String) -> Unit,
+    onToggleUsbStream: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isBangla = language == AppLanguage.BANGLA
@@ -792,15 +802,34 @@ fun RadarScreen(
                             )
                         }
 
-                        if (selectedDevice.category == DeviceCategory.BLE) {
+                        if (selectedDevice.category == DeviceCategory.BLE || selectedDevice.category == DeviceCategory.CLASSIC_BT) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = { onProbeBleGatt(selectedDevice.address, selectedDevice.name) },
-                                colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald.copy(alpha = 0.2f), contentColor = NeonEmerald),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth().testTag("probe_gatt_btn")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(strings.gattProbeBtn, style = MaterialTheme.typography.labelSmall)
+                                if (selectedDevice.category == DeviceCategory.BLE) {
+                                    Button(
+                                        onClick = { onProbeBleGatt(selectedDevice.address, selectedDevice.name) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonEmerald.copy(alpha = 0.2f), contentColor = NeonEmerald),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.weight(1f).testTag("probe_gatt_btn")
+                                    ) {
+                                        Text(strings.gattProbeBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                }
+                                Button(
+                                    onClick = { onPairBtDevice(selectedDevice.address, selectedDevice.name) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ElectricAmber.copy(alpha = 0.2f), contentColor = ElectricAmber),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f).testTag("pair_bt_btn")
+                                ) {
+                                    Text(
+                                        if (isBangla) "পেয়ার / কানেক্ট (BT)" else "PAIR / LINK BT",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -825,7 +854,29 @@ fun RadarScreen(
                 gattReading = gattReading,
                 isBangla = isBangla,
                 strings = strings,
+                onRetryConnect = if (gattReading.targetAddress.isNotBlank()) {
+                    { onProbeBleGatt(gattReading.targetAddress, gattReading.targetName) }
+                } else null,
                 onDisconnect = onDisconnectBleGatt
+            )
+        }
+
+        // Cyber-Physical GNSS Anti-Spoofing & Passive Wi-Fi Motion Forensics
+        item {
+            CyberPhysicalForensicsCard(
+                forensics = forensicsState,
+                isBangla = isBangla
+            )
+        }
+
+        // Real USB-OTG Scientific Hardware Bridge (RTL-SDR, HackRF, Arduino/LoRa UART)
+        item {
+            UsbOtgScienceCard(
+                usbState = usbState,
+                isBangla = isBangla,
+                onRefreshUsb = onRefreshUsb,
+                onRequestUsbPermission = onRequestUsbPermission,
+                onToggleUsbStream = onToggleUsbStream
             )
         }
 

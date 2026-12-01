@@ -116,9 +116,15 @@ object HardwareMetrologyEngine {
 
         fun getCurrentSnapshot(): TrngEntropyResult = buildSnapshot()
 
+        fun getDebiasedBitsSnapshot(): IntArray = synchronized(debiasedBits) {
+            debiasedBits.takeLast(512).toIntArray()
+        }
+
         fun reset() {
-            debiasedBits.clear()
-            rawBitCount = 0
+            synchronized(debiasedBits) {
+                debiasedBits.clear()
+                rawBitCount = 0
+            }
         }
 
         private fun buildSnapshot(): TrngEntropyResult {
@@ -140,7 +146,7 @@ object HardwareMetrologyEngine {
                     byteVal = (byteVal shl 1) or debiasedBits[recentStart + bIdx * 8 + bit]
                 }
                 byteCounts[byteVal]++
-                hex.append(String.format("%02X", byteVal))
+                hex.append(String.format(java.util.Locale.US, "%02X", byteVal))
             }
             // Shannon entropy over collected bytes + nibble distribution
             val totalNibbles = usableBytes * 2

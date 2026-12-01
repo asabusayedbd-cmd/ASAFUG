@@ -102,6 +102,10 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
 
     // High-precision vibration FFT ring buffer & STA/LTA seismic envelope
     private val vibAccSamples = ArrayDeque<Float>(64)
+    private val accXSamples = ArrayDeque<Float>(64)
+    private val accYSamples = ArrayDeque<Float>(64)
+    private val accZSamples = ArrayDeque<Float>(64)
+    private var lastSampleRateHz: Float = 50f
     private var vibWindowStartNs: Long = 0L
     private var staEnvelope: Float = 0.02f
     private var ltaEnvelope: Float = 0.02f
@@ -223,6 +227,12 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
     fun resetTrngEntropy() {
         quantumTrng.reset()
         _trngState.value = quantumTrng.getCurrentSnapshot()
+    }
+
+    fun getDebiasedTrngBits(): IntArray = quantumTrng.getDebiasedBitsSnapshot()
+
+    fun getRecentAcc3Axis(): Pair<Triple<FloatArray, FloatArray, FloatArray>, Float> = synchronized(accXSamples) {
+        Triple(accXSamples.toFloatArray(), accYSamples.toFloatArray(), accZSamples.toFloatArray()) to lastSampleRateHz
     }
 
     fun resetTripSpeedStats() {
@@ -486,6 +496,22 @@ class SensorManagerHub(private val context: Context) : SensorEventListener {
                 if (vibAccSamples.isEmpty()) vibWindowStartNs = currentTime
                 if (vibAccSamples.size >= 64) vibAccSamples.removeFirst()
                 vibAccSamples.addLast(totalMag)
+                synchronized(accXSamples) {
+                    if (accXSamples.size >= 64) {
+                        accXSamples.removeFirst()
+                        accYSamples.removeFirst()
+                        accZSamples.removeFirst()
+                    }
+                    accXSamples.addLast(ax)
+                    accYSamples.addLast(ay)
+                    accZSamples.addLast(az)
+                    if (accXSamples.size >= 16 && currentTime > vibWindowStartNs) {
+                        val durSec = (currentTime - vibWindowStartNs) / 1e9f
+                        if (durSec > 0.05f) {
+                            lastSampleRateHz = (accXSamples.size / durSec).coerceIn(10f, 400f)
+                        }
+                    }
+                }
 
                 var vibRms = currentKin.vibrationRmsMps2
                 var vibHz = currentKin.vibrationPeakHz
